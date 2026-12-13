@@ -1,0 +1,7 @@
+{
+  "title": "Energieplan",
+  "exe": "powerplan.exe",
+  "defaults": {"enabled": true},
+  "actions": {"set": {}},
+  "status_command": true
+}
