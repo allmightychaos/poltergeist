@@ -1,6 +1,7 @@
 // unlock-Add-on: tippt die Windows-Hello-PIN auf den Sperrbildschirm. Läuft als SYSTEM, gestartet vom Kern
 // (der prüft Token, Challenge-Response und Rate-Limit).
 //   unlock.exe unlock   gesperrt? -> Antwort an den Kern, dann Helfer starten
+//   unlock.exe setup    Fenster zum Hinterlegen der PIN (pin_dialog.cpp), braucht Adminrechte
 //   unlock.exe type     Helfer auf dem Desktop winsta0\winlogon: liest die PIN selbst, genau EIN Versuch
 // Mechanik aus dem PoC (POC-RESULTS.md). Die PIN steht nie im Log, in der Ausgabe oder in der Kommandozeile.
 #define WIN32_LEAN_AND_MEAN
@@ -10,6 +11,8 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+
+int pin_dialog();
 
 // Exit-Codes des Helfers: Handles lassen sich nicht in eine andere Sitzung vererben, also meldet er sich so zurück
 enum { OK, NO_PIN_FILE, BAD_PIN, NO_DESKTOP, NO_WINLOGON, KEY_REJECTED };
@@ -28,7 +31,7 @@ static bool locked() {
     return hit;
 }
 
-// DPAPI-Blob (Machine-Scope) der PIN, geschrieben von set-pin.ps1
+// DPAPI-Blob (Machine-Scope) der PIN, geschrieben von pin_dialog.cpp oder set-pin.ps1
 static bool load_pin(const wchar_t* path, char (&pin)[64], DWORD& len) {
     HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
@@ -135,6 +138,7 @@ static int run_helper() {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc == 2 && !wcscmp(argv[1], L"type")) return type_pin();
+    if (argc == 2 && !wcscmp(argv[1], L"setup")) return pin_dialog();
     if (argc != 2 || wcscmp(argv[1], L"unlock")) { puts("404 {\"error\": \"not found\"}"); return 1; }
     if (!locked()) { puts("200 {\"status\": \"not_locked\"}"); return 0; }
     puts("202 {\"status\": \"started\"}");

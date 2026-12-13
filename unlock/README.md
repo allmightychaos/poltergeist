@@ -13,7 +13,9 @@ davon hat `1234` getippt, siehe [`POC-RESULTS.md`](POC-RESULTS.md)). Einrichtung
 |---|---|
 | `poltergeist_unlock/__init__.py` | Plugin: Aktion `unlock` (Challenge-Auth, Rate-Limit 60 s), Status `locked`, Kindprozess `type_pin` |
 | `poltergeist_unlock/winapi.py` | Windows-Schicht: Sperr-Erkennung, Hilfsprozess auf `winsta0\winlogon`, PIN aus DPAPI, Tasten per `SendInput` |
-| `set-pin.ps1` | Admin-PowerShell: PIN verschlüsselt hinterlegen und das Plugin einschalten |
+| `native/unlock.cpp` | Natives Add-on für Poltergeist (ersetzt `poltergeist_unlock/`): prüft die Sperre, tippt die PIN |
+| `native/pin_dialog.cpp` | Fenster zum Hinterlegen der PIN (`unlock.exe setup`), im Tray unter "Entsperren: PIN hinterlegen…" |
+| `set-pin.ps1` | Älterer Weg ohne Tray, Admin-PowerShell: PIN verschlüsselt hinterlegen und das Plugin einschalten |
 | `tests/` | Unit-Tests (`py -m unittest discover -s tests` im Ordner `unlock/`), Windows-Aufrufe gemockt |
 | `unlock_poc.py`, `POC-RESULTS.md` | Der ursprüngliche Proof of Concept und seine Ergebnisse |
 | `TASKS.md` | Nächste Schritte |
