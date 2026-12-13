@@ -1,0 +1,6 @@
+{
+  "title": "Herunterfahren und Energiesparmodus",
+  "exe": "power.exe",
+  "defaults": {"enabled": true, "force": false, "sleep_delay": 2},
+  "actions": {"shutdown": {}, "sleep": {}, "logoff": {"run_as": "user"}}
+}
