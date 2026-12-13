@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "json.h"
+#include "version.h"
 
 #define APP_NAME L"Poltergeist"
 

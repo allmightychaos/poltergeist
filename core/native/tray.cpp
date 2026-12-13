@@ -52,13 +52,29 @@ static void start_setup(HWND w, const Addon& a) {
     }).detach();
 }
 
+// Das Tray läuft ohne Adminrechte und darf den Datenordner evtl. nicht lesen: Windows antwortet bei einer vorhandenen
+// Datei "Zugriff verweigert", bei einer fehlenden "nicht gefunden" (an diesem PC geprüft).
+static bool exists(const std::wstring& path) {
+    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES || GetLastError() == ERROR_ACCESS_DENIED;
+}
+
+// Beschriftung des Einrichten-Eintrags: "setup_again", sobald die Datei da ist, die das Einrichten anlegt
+// (ihr Pfad steht in den "defaults" des Add-ons, denn die Einstellungsdatei kann das Tray nicht lesen)
+static std::wstring setup_label(const Json& manifest) {
+    std::string again = manifest.str("setup_again"), key = manifest.str("setup_file");
+    auto defaults = manifest.find("defaults");
+    std::string path = defaults ? defaults->str(key) : "";
+    if (!again.empty() && !key.empty() && !path.empty() && exists(widen(path))) return widen(again);
+    return widen(manifest.str("setup"));
+}
+
 static void show_menu(HWND w) {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_GRAYED, ID_STATE, host_running() ? APP_NAME L" läuft" : APP_NAME L" läuft nicht");
     auto addons = scan_addons();
     if (addons.empty()) AppendMenuW(m, MF_GRAYED, ID_STATE, L"Keine Add-ons installiert");
     for (size_t i = 0; i < addons.size(); i++) {
-        std::wstring text = L"   " + widen(addons[i].manifest.str("title", addons[i].name)), setup = widen(addons[i].manifest.str("setup"));
+        std::wstring text = L"   " + widen(addons[i].manifest.str("title", addons[i].name)), setup = setup_label(addons[i].manifest);
         if (setup.empty()) AppendMenuW(m, MF_GRAYED, ID_STATE, text.c_str());
         else AppendMenuW(m, 0, ID_SETUP + i, (text + L": " + setup).c_str());
     }

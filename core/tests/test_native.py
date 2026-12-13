@@ -1,5 +1,6 @@
 """Tests des nativen Kerns: startet die echte Poltergeist.exe mit eigener Config und einem Test-Add-on auf Port 8798 (nur localhost).
 Vorher bauen: core\\build-native.ps1. Aufruf (im Ordner core/):  py -m unittest tests.test_native"""
+import ctypes
 import hashlib
 import http.client
 import json
@@ -10,6 +11,7 @@ import tempfile
 import time
 import unittest
 import zipfile
+from ctypes import wintypes
 from pathlib import Path
 
 BUILD = Path(os.environ["USERPROFILE"]) / "poltergeist-build"
@@ -229,6 +231,61 @@ class Native(unittest.TestCase):
         self.zip("quatsch.zip", {"x.txt": "x"})
         self.assertTrue(self.wait_for(lambda: "Kein gültiges Add-on: quatsch.zip" in text(), 15), text() + self.log())
         self.assertEqual(len(text().splitlines()), 3)
+
+    def test_tray_menue_zeigt_nach_dem_einrichten_die_andere_beschriftung(self):
+        pin = self.dir / "pin.bin"
+        self.write_addon(self.addons / "sperre", {**MANIFEST, "title": "Sperre", "setup": "Hinterlegen…", "setup_again": "Ändern…",
+                                                  "setup_file": "pin_file", "defaults": {"pin_file": str(pin)}})
+        tray = subprocess.Popen([str(EXE), "--tray", "--data", str(self.data)])
+        self.addCleanup(tray.wait)
+        self.addCleanup(tray.kill)
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        W, H, L = wintypes.HWND, wintypes.HMENU, wintypes.LPARAM
+        u.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(wintypes.BOOL, W, L), L]
+        u.GetWindowThreadProcessId.argtypes = [W, ctypes.POINTER(wintypes.DWORD)]
+        u.GetClassNameW.argtypes = [W, wintypes.LPWSTR, ctypes.c_int]
+        u.IsWindowVisible.argtypes = [W]
+        u.PostMessageW.argtypes = [W, wintypes.UINT, wintypes.WPARAM, L]
+        u.SendMessageW.argtypes = [W, wintypes.UINT, wintypes.WPARAM, L]
+        u.SendMessageW.restype = L
+        u.GetMenuItemCount.argtypes = [H]
+        u.GetMenuStringW.argtypes = [H, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
+
+        def windows(cls):   # nur Fenster dieses Tray-Prozesses: das echte Tray des Nutzers hat dieselbe Klasse
+            found = []
+
+            @ctypes.WINFUNCTYPE(wintypes.BOOL, W, L)
+            def each(w, _):
+                pid, name = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
+                u.GetWindowThreadProcessId(w, ctypes.byref(pid))
+                u.GetClassNameW(w, name, 64)
+                if pid.value == tray.pid and name.value == cls and (cls != "#32768" or u.IsWindowVisible(w)):
+                    found.append(w)
+                return True
+            u.EnumWindows(each, 0)
+            return found
+
+        def menu_texts():
+            self.assertTrue(self.wait_for(lambda: windows("Poltergeist.Tray"), 10))
+            tw = windows("Poltergeist.Tray")
+            u.PostMessageW(tw[0], 0x8001, 0, 0x0205)   # WM_TRAY, WM_RBUTTONUP
+            self.assertTrue(self.wait_for(lambda: windows("#32768"), 10))
+            popup = windows("#32768")
+            hmenu = H(u.SendMessageW(popup[0], 0x01E1, 0, 0))   # MN_GETHMENU
+            texts = []
+            for i in range(u.GetMenuItemCount(hmenu)):
+                buf = ctypes.create_unicode_buffer(256)
+                u.GetMenuStringW(hmenu, i, buf, 256, 0x400)   # MF_BYPOSITION
+                texts.append(buf.value)
+            u.PostMessageW(tw[0], 0x001F, 0, 0)   # WM_CANCELMODE schließt das Menü
+            self.assertTrue(self.wait_for(lambda: not windows("#32768"), 10))
+            return texts
+
+        self.assertIn("   Sperre: Hinterlegen…", menu_texts())
+        pin.write_bytes(b"x")
+        self.assertIn("   Sperre: Ändern…", menu_texts())
+        pin.unlink()
+        self.assertIn("   Sperre: Hinterlegen…", menu_texts())
 
     def test_einrichten_schaltet_nur_bei_erfolg_ein(self):
         run = lambda name: subprocess.run([str(EXE), "--setup", name, "--data", str(self.data)], timeout=10).returncode

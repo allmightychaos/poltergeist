@@ -67,6 +67,9 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
 - `status` prüft, ob ein Programm läuft. Mit `status_command: true` liefert zusätzlich `beispiel.exe status` eigene Felder.
 - `"setup": "PIN hinterlegen…"` macht aus dem Add-on einen Menüpunkt im Tray. Er startet `beispiel.exe setup` mit Adminrechten und den
   `SET_`-Variablen; das Add-on zeigt sein eigenes Fenster. Exit-Code 0 schaltet es ein, 1 heißt abgebrochen. Übers Netz nicht erreichbar.
+  Optional: `"setup_again": "PIN ändern…"` ist die Beschriftung des Menüpunkts, sobald das Add-on eingerichtet ist. `"setup_file": "pin_file"`
+  nennt die Einstellung, deren Standardpfad auf Existenz geprüft wird: Gibt es die Datei, gilt das Add-on als eingerichtet. Ohne
+  `setup_again` bleibt es bei `setup`. Beispiel `unlock`: erst "Entsperren: PIN hinterlegen…", danach "Entsperren: PIN ändern…".
 - Add-ons mit `run_as: system` haben volle Rechte auf dem PC: nur aus vertrauenswürdiger Quelle installieren.
 
 ## Entwickeln
@@ -92,28 +95,28 @@ poltergeist_token: "..."
 poltergeist_secret: "..."
 ```
 
-`configuration.yaml` (IP des PCs `192.168.1.20`, Port `8766`):
+`configuration.yaml` (`<PC-IP>` durch die IP des PCs ersetzen, Port `8766`):
 ```yaml
 rest_command:
   poltergeist_status:
-    url: "http://192.168.1.20:8766/status"
+    url: "http://<PC-IP>:8766/status"
     method: get
     headers:
       X-Token: !secret poltergeist_token
   poltergeist_challenge:
-    url: "http://192.168.1.20:8766/challenge"
+    url: "http://<PC-IP>:8766/challenge"
     method: get
     headers:
       X-Token: !secret poltergeist_token
   poltergeist_unlock:
-    url: "http://192.168.1.20:8766/unlock"
+    url: "http://<PC-IP>:8766/unlock"
     method: post
     headers:
       X-Token: !secret poltergeist_token
     content_type: "application/json"
     payload: '{"response": "{{ answer }}"}'
   poltergeist_gw2_start:
-    url: "http://192.168.1.20:8766/gw2/start"
+    url: "http://<PC-IP>:8766/gw2/start"
     method: post
     headers:
       X-Token: !secret poltergeist_token

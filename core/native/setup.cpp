@@ -132,6 +132,7 @@ int install(const std::wstring& ha_ip) {
 
     if (!set_value(RUN_KEY, APP_NAME, L"\"" + exe + L"\"")) return fail(L"Tray-Autostart einrichten");
     set_value(UNINSTALL_KEY, L"DisplayName", APP_NAME);
+    set_value(UNINSTALL_KEY, L"DisplayVersion", L"" APP_VERSION);
     set_value(UNINSTALL_KEY, L"DisplayIcon", exe);
     set_value(UNINSTALL_KEY, L"InstallLocation", dir);
     set_value(UNINSTALL_KEY, L"UninstallString", L"\"" + exe + L"\" --uninstall");
