@@ -1,0 +1,220 @@
+// Tray-Symbol (läuft als normaler Benutzer). Alles, was Adminrechte braucht, macht ein kurzlebiger zweiter Aufruf
+// dieser exe nach der Windows-Abfrage. Auch der Dateidialog läuft dort, damit das Tray klein bleibt.
+#include "app.h"
+#include <commdlg.h>
+#include <shellapi.h>
+#include <map>
+#include <set>
+
+enum { WM_TRAY = WM_APP + 1, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_TOKEN, ID_SECRET, ID_CONFIG, ID_EXIT };
+static UINT g_taskbar_created;
+static NOTIFYICONDATAW g_icon = { sizeof g_icon };
+
+bool host_running() {
+    HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, L"Global\\" APP_NAME L".Host");
+    if (h) CloseHandle(h);
+    return h || GetLastError() == ERROR_ACCESS_DENIED;   // gehört SYSTEM: "Zugriff verweigert" heißt, er ist da
+}
+
+static void elevated(HWND w, const wchar_t* file, const std::wstring& args) {
+    ShellExecuteW(w, L"runas", file, args.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+static void show_menu(HWND w) {
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_GRAYED, ID_STATE, host_running() ? APP_NAME L" läuft" : APP_NAME L" läuft nicht");
+    auto addons = scan_addons();
+    if (addons.empty()) AppendMenuW(m, MF_GRAYED, ID_STATE, L"Keine Add-ons installiert");
+    for (auto& a : addons) AppendMenuW(m, MF_GRAYED, ID_STATE, (L"   " + widen(a.manifest.str("title", a.name))).c_str());
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, 0, ID_ADD, L"Add-on hinzufügen…");
+    AppendMenuW(m, 0, ID_FOLDER, L"Add-on-Ordner öffnen");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, 0, ID_TOKEN, L"Token kopieren");
+    AppendMenuW(m, 0, ID_SECRET, L"Geheimnis kopieren");
+    AppendMenuW(m, 0, ID_CONFIG, L"Einstellungsdatei öffnen");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, 0, ID_EXIT, L"Symbol ausblenden");
+    POINT p;
+    GetCursorPos(&p);
+    SetForegroundWindow(w);   // sonst schließt das Menü nicht beim Klick daneben
+    UINT id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, w, nullptr);
+    DestroyMenu(m);
+    wchar_t windir[MAX_PATH];
+    GetWindowsDirectoryW(windir, MAX_PATH);
+    switch (id) {
+    case ID_ADD: elevated(w, exe_path().c_str(), L"--add"); break;
+    case ID_FOLDER: ShellExecuteW(w, L"explore", addons_dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
+    case ID_TOKEN: elevated(w, exe_path().c_str(), L"--copy token"); break;
+    case ID_SECRET: elevated(w, exe_path().c_str(), L"--copy secret"); break;
+    case ID_CONFIG: elevated(w, (std::wstring(windir) + L"\\System32\\notepad.exe").c_str(), L"\"" + data_dir() + L"\\config.json\""); break;
+    case ID_EXIT: DestroyWindow(w); break;
+    }
+}
+
+static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == g_taskbar_created && m) { Shell_NotifyIconW(NIM_ADD, &g_icon); return 0; }   // Explorer neu gestartet
+    switch (m) {
+    case WM_TRAY:
+        if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) show_menu(w);
+        return 0;
+    case WM_DESTROY:
+        Shell_NotifyIconW(NIM_DELETE, &g_icon);
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(w, m, wp, lp);
+}
+
+// ---------------------------------------------------------------- Hinweis, wenn Add-ons dazugekommen sind
+static std::map<std::string, ULONGLONG> g_known;   // Add-on -> Kennung seines Ordners (neu nach jeder Installation)
+static std::set<std::wstring> g_bad;               // abgelehnte Zip-Dateien, die schon gemeldet sind
+static int g_waits = 0;
+
+static ULONGLONG folder_id(const std::wstring& dir) {   // die Erstellzeit taugt nicht: Windows übernimmt sie beim Ersetzen
+    HANDLE h = CreateFileW(dir.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    BY_HANDLE_FILE_INFORMATION i = {};
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    GetFileInformationByHandle(h, &i);
+    CloseHandle(h);
+    return (ULONGLONG)i.nFileIndexHigh << 32 | i.nFileIndexLow;
+}
+
+static std::set<std::wstring> files(const wchar_t* pattern) {
+    std::set<std::wstring> out;
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW((addons_dir() + L"\\" + pattern).c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    do out.insert(f.cFileName); while (FindNextFileW(h, &f));
+    FindClose(h);
+    return out;
+}
+
+static void notify(const wchar_t* title, const std::wstring& text, DWORD kind) {
+    NOTIFYICONDATAW n = g_icon;
+    n.uFlags = NIF_INFO;
+    n.dwInfoFlags = kind;
+    wcsncpy_s(n.szInfoTitle, title, _TRUNCATE);
+    wcsncpy_s(n.szInfo, text.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &n);
+    log(narrow(std::wstring(title) + L": " + text));   // nur in der Entwicklung, sonst hat das Tray kein Log
+}
+
+static std::wstring join(const std::vector<std::wstring>& v) {
+    std::wstring s;
+    for (auto& x : v) s += (s.empty() ? L"" : L", ") + x;
+    return s;
+}
+
+// Vergleicht den Ordner mit dem letzten Stand. Beim ersten Aufruf wird nur gemerkt.
+static void check_addons(bool first) {
+    std::map<std::string, ULONGLONG> now;
+    std::vector<std::wstring> added, updated, bad;
+    for (auto& a : scan_addons()) {
+        ULONGLONG id = now[a.name] = folder_id(a.dir);
+        auto old = g_known.find(a.name);
+        if (old == g_known.end()) added.push_back(widen(a.manifest.str("title", a.name)));
+        else if (old->second != id) updated.push_back(widen(a.manifest.str("title", a.name)));
+    }
+    auto rejected = files(L"*.zip.ungueltig");
+    for (auto& f : rejected) if (!g_bad.count(f)) bad.push_back(f.substr(0, f.size() - 10));
+    g_known = now;
+    g_bad = rejected;
+    if (first) return;
+    std::wstring text = join(added);
+    if (!updated.empty()) text += (text.empty() ? L"" : L"\nAktualisiert: ") + join(updated);
+    if (!bad.empty()) notify(L"Kein gültiges Add-on", join(bad), NIIF_WARNING);
+    else if (!text.empty()) notify(added.empty() ? L"Add-ons aktualisiert" : L"Add-ons hinzugefügt", text, NIIF_INFO);
+}
+
+static void CALLBACK settled(HWND w, UINT, UINT_PTR id, DWORD) {   // kurz nach der letzten Änderung
+    if (!files(L"*.zip").empty() && ++g_waits < 60) return;         // es wird noch ausgepackt: in 1,5 s wieder
+    KillTimer(w, id);
+    g_waits = 0;
+    check_addons(false);
+}
+
+int run_tray(bool dev) {
+    CreateMutexW(nullptr, FALSE, L"Local\\" APP_NAME L".Tray");
+    if (GetLastError() == ERROR_ALREADY_EXISTS && !dev) return 0;
+    if (dev) log_to(data_dir() + L"\\tray.log");
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    WNDCLASSW c = {};
+    c.lpfnWndProc = proc;
+    c.hInstance = inst;
+    c.lpszClassName = APP_NAME L".Tray";
+    RegisterClassW(&c);
+    g_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+    HWND w = CreateWindowW(c.lpszClassName, APP_NAME, 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+    g_icon.hWnd = w;
+    g_icon.uID = 1;
+    g_icon.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
+    g_icon.uCallbackMessage = WM_TRAY;
+    g_icon.hIcon = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+    wcscpy_s(g_icon.szTip, APP_NAME);
+    Shell_NotifyIconW(NIM_ADD, &g_icon);   // falls die Taskleiste noch nicht da ist, meldet sie sich per TaskbarCreated
+    // Windows weckt uns bei Änderungen im Add-on-Ordner, bis dahin schläft der Prozess
+    HANDLE watch = FindFirstChangeNotificationW(addons_dir().c_str(), FALSE, FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_FILE_NAME);
+    DWORD handles = watch != INVALID_HANDLE_VALUE;
+    check_addons(true);
+    for (;;) {
+        DWORD r = MsgWaitForMultipleObjectsEx(handles, &watch, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (handles && r == WAIT_OBJECT_0) {
+            SetTimer(w, 1, 1500, settled);
+            if (!FindNextChangeNotification(watch)) handles = 0;
+        }
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            if (m.message == WM_QUIT) return 0;
+            DispatchMessageW(&m);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- mit Adminrechten (eigener, kurzer Prozess)
+int add_addons_dialog() {
+    std::vector<wchar_t> buf(32768);
+    OPENFILENAMEW o = { sizeof o };
+    o.lpstrFilter = L"Add-ons (*.zip)\0*.zip\0";
+    o.lpstrFile = buf.data();
+    o.nMaxFile = (DWORD)buf.size();
+    o.lpstrTitle = L"Add-ons auswählen";
+    o.Flags = OFN_EXPLORER | OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&o)) return 0;
+    // ein Treffer: ganzer Pfad; mehrere: Ordner, dann die Dateinamen, jeweils mit NUL getrennt
+    std::wstring first = buf.data();
+    std::vector<std::wstring> files;
+    for (const wchar_t* p = buf.data() + first.size() + 1; *p; p += wcslen(p) + 1) files.push_back(first + L"\\" + p);
+    if (files.empty()) files.push_back(first);
+    for (auto& f : files) {
+        std::wstring dst = addons_dir() + L"\\" + f.substr(f.find_last_of(L'\\') + 1);
+        if (!CopyFileW(f.c_str(), dst.c_str(), FALSE)) {
+            MessageBoxW(nullptr, (L"Konnte nicht kopiert werden:\n" + f).c_str(), APP_NAME, MB_ICONERROR);
+            return 1;
+        }
+    }
+    return 0;   // das Auspacken übernimmt der Host
+}
+
+int copy_secret(const std::string& key) {
+    std::string text;
+    Json c;
+    if (!read_file(data_dir() + L"\\config.json", text) || !Json::parse(text, c) || c.str(key).empty()) {
+        MessageBoxW(nullptr, L"Die Einstellungsdatei ist nicht lesbar.", APP_NAME, MB_ICONERROR);
+        return 1;
+    }
+    std::wstring v = widen(c.str(key));
+    HWND w = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);
+    if (!OpenClipboard(w)) return 1;
+    EmptyClipboard();
+    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (v.size() + 1) * sizeof(wchar_t));
+    memcpy(GlobalLock(h), v.c_str(), (v.size() + 1) * sizeof(wchar_t));
+    GlobalUnlock(h);
+    SetClipboardData(CF_UNICODETEXT, h);
+    // nicht in den Zwischenablageverlauf (Win+V) und nicht in die Cloud
+    HGLOBAL x = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4);
+    SetClipboardData(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), x);
+    CloseClipboard();
+    return 0;
+}

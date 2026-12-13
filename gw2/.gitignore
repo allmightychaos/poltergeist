@@ -1,0 +1,13 @@
+# enthält den Token
+config.json
+
+# Build / Laufzeit
+build/
+dist/
+*.spec
+__pycache__/
+*.log
+
+# aus der lokalen Gw2-Installation extrahiert (Marke von ArenaNet) – nicht einchecken
+icon.png
+gw2.ico

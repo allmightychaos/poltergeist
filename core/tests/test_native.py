@@ -1,0 +1,239 @@
+"""Tests des nativen Kerns: startet die echte Poltergeist.exe mit eigener Config und einem Test-Add-on auf Port 8798 (nur localhost).
+Vorher bauen: core\\build-native.ps1. Aufruf (im Ordner core/):  py -m unittest tests.test_native"""
+import hashlib
+import http.client
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+import zipfile
+from pathlib import Path
+
+BUILD = Path(os.environ["USERPROFILE"]) / "poltergeist-build"
+EXE = BUILD / "native" / "Poltergeist.exe"
+PORT = 8798
+MANIFEST = {
+    "exe": "fake.exe",
+    "defaults": {"farbe": "rot", "enabled": True},
+    "actions": {"echo": {}, "late": {}, "garbage": {}, "stumm": {}, "user": {"run_as": "user"},
+                "geheim": {"auth": "challenge", "rate_limit": 2}, "tippfehler": {"auth": "chalenge"}},
+    "status": {"laeuft": {"process": "Poltergeist.exe"}, "fehlt": {"process": "gibtsnicht.exe"}},
+    "status_command": True,
+}
+
+
+def build_fake():
+    vs = subprocess.run([os.environ["ProgramFiles(x86)"] + r"\Microsoft Visual Studio\Installer\vswhere.exe", "-latest", "-products", "*",
+                         "-property", "installationPath"], capture_output=True, text=True).stdout.strip()
+    out = BUILD / "work-test"
+    out.mkdir(parents=True, exist_ok=True)
+    bat = out / "b.bat"
+    bat.write_text(f'@call "{vs}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul 2>nul\n@cl /nologo /utf-8 /EHsc /D_CRT_SECURE_NO_WARNINGS '
+                   f'/Fo"{out}\\\\" /Fe"{out}\\fake.exe" "{Path(__file__).parent / "fake_addon.cpp"}"\n')
+    subprocess.run(["cmd", "/c", str(bat)], check=True, capture_output=True)
+    return out / "fake.exe"
+
+
+@unittest.skipUnless(EXE.exists(), "Poltergeist.exe nicht gebaut")
+class Native(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fake = build_fake()
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        # Die exe läuft am Build-Ort: nur dort gilt eine Ausnahme im Virenschutz. Der Add-on-Ordner liegt daneben.
+        self.addons, self.data = EXE.parent / "addons", self.dir / "data"
+        shutil.rmtree(self.addons, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.addons, ignore_errors=True)
+        self.data.mkdir()
+        self.write_addon(self.addons / "fake")
+        self.config({"host": "127.0.0.1", "port": PORT, "token": "tok", "secret": "geheim", "eigenes": 0.50,
+                     "aliases": {"/alt": "/fake/echo"}}, bom=True)
+        self.start()
+
+    def write_addon(self, d, manifest=MANIFEST):
+        d.mkdir(parents=True)
+        (d / "addon.json").write_text(json.dumps(manifest), encoding="utf-8")
+        shutil.copy(self.fake, d)
+
+    def config(self, c=None, bom=False):
+        f = self.data / "config.json"
+        if c is None:
+            return json.loads(f.read_text(encoding="utf-8"))
+        f.write_bytes((b"\xef\xbb\xbf" if bom else b"") + json.dumps(c).encode())
+
+    def start(self):
+        self.p = subprocess.Popen([str(EXE), "--host", "--data", str(self.data)])
+        self.addCleanup(self.stop)
+        for _ in range(50):
+            try:
+                return self.req("GET", "/status")
+            except OSError:
+                time.sleep(0.1)
+        self.fail("Host antwortet nicht: " + self.log())
+
+    def stop(self):
+        self.p.kill()
+        self.p.wait()
+
+    def log(self):
+        f = self.data / "poltergeist.log"
+        return f.read_text(encoding="utf-8") if f.exists() else ""
+
+    def req(self, method, path, body=None, token="tok", raw=None):
+        c = http.client.HTTPConnection("localhost", PORT, timeout=15)
+        data = raw if raw is not None else json.dumps(body).encode() if body is not None else b"" if method == "POST" else None
+        c.request(method, path, data, {"X-Token": token} if token is not None else {})
+        r = c.getresponse()
+        out = r.status, json.loads(r.read())
+        c.close()
+        return out
+
+    def answer(self):
+        return {"response": hashlib.sha256(("geheim" + self.req("GET", "/challenge")[1]["nonce"]).encode()).hexdigest()}
+
+    def wait_for(self, f, seconds=8):
+        end = time.time() + seconds
+        while time.time() < end:
+            if f():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def test_token(self):
+        for t in ("falsch", "", None, "to", "tokk"):
+            self.assertEqual(self.req("GET", "/status", token=t)[0], 403)
+            self.assertEqual(self.req("POST", "/fake/echo", token=t)[0], 403)
+
+    def test_status_und_config_ergaenzt(self):
+        code, s = self.req("GET", "/status?x=1")
+        self.assertEqual((code, s), (200, {"plugins": {"fake": {"enabled": True, "laeuft": True, "fehlt": False, "farbe": "blau"}}, "busy": []}))
+        c = self.config()
+        self.assertEqual((c["plugins"]["fake"], c["token"], c["eigenes"], c["port"]), ({"farbe": "rot", "enabled": True}, "tok", 0.5, PORT))
+
+    def test_unbekannt(self):
+        for m, p in (("GET", "/nix"), ("POST", "/fake/nix"), ("POST", "/nix/echo"), ("GET", "/fake/echo"), ("POST", "/fake"), ("POST", "/fake/")):
+            self.assertEqual(self.req(m, p)[0], 404, (m, p))
+
+    def test_aktion_bekommt_einstellungen_aber_kein_token(self):
+        code, r = self.req("POST", "/fake/echo", {"x": "ä b"})
+        self.assertEqual((code, r["set"], r["arg"], r["token"]), (200, "rot", "ä b", "-"))
+        self.assertTrue(self.wait_for(lambda: "[fake] nachtrag" in self.log()))
+        self.assertEqual(self.req("POST", "/alt")[0], 200)
+
+    def test_body_kann_keine_variablen_einschleusen(self):
+        for body in ({"x": "a\0EVIL=1"}, {"x\0EVIL": "1"}, {"EVIL": "1"}, {"a=b": "1"}):
+            self.assertEqual(self.req("POST", "/fake/echo", body)[1]["evil"], "-", body)
+        self.assertEqual(self.req("POST", "/fake/echo", {"x": "a\0EVIL=1"})[1]["arg"], "-")
+
+    def test_kaputter_body(self):
+        for raw in (b"{", b"[" * 5000, b"\xff\xfe", b'{"x": "' + b"a" * 9000 + b'"}'):
+            self.assertEqual(self.req("POST", "/fake/echo", raw=raw), (200, {"set": "rot", "arg": "-", "evil": "-", "token": "-"}))
+
+    def test_antwort_vor_der_arbeit(self):
+        t = time.time()
+        self.assertEqual(self.req("POST", "/fake/late")[0], 202)
+        self.assertLess(time.time() - t, 1.2)
+        self.assertTrue(self.wait_for(lambda: "spaet fertig" in self.log()))
+
+    def test_kaputtes_addon(self):
+        self.assertEqual(self.req("POST", "/fake/garbage"), (500, {"error": "addon_failed"}))
+        self.assertEqual(self.req("POST", "/fake/stumm"), (500, {"error": "addon_failed"}))
+
+    def test_challenge(self):
+        # geheim ist dem Test-Add-on unbekannt -> 500 heißt: es wurde gestartet, 403/429: abgewiesen
+        self.assertEqual(self.req("POST", "/fake/geheim", {"response": "x"})[0], 403)
+        self.assertEqual(self.req("POST", "/fake/geheim", self.answer())[0], 429)   # auch Fehlversuche zählen
+        time.sleep(2.1)
+        ans = self.answer()
+        self.assertEqual(self.req("POST", "/fake/geheim", ans)[0], 500)
+        time.sleep(2.1)
+        self.assertEqual(self.req("POST", "/fake/geheim", ans)[0], 403)             # Nonce nur einmal
+        self.assertEqual(self.req("POST", "/fake/tippfehler")[0], 403)              # unbekannte auth-Art nie offen
+
+    def test_nonce_laeuft_ab_und_wird_ersetzt(self):
+        alt = self.answer()
+        self.answer()
+        self.assertEqual(self.req("POST", "/fake/geheim", alt)[0], 403)
+        self.config({**self.config(), "nonce_ttl": 1})
+        self.req("GET", "/status")
+        time.sleep(2.1)
+        ans = self.answer()
+        time.sleep(1.2)
+        self.assertEqual(self.req("POST", "/fake/geheim", ans)[0], 403)
+
+    def test_benutzer_aktion_und_busy(self):
+        self.assertEqual(self.req("POST", "/fake/user"), (202, {"status": "started"}))
+        self.assertEqual(self.req("POST", "/fake/user"), (200, {"status": "busy"}))
+        self.assertEqual(self.req("GET", "/status")[1]["busy"], ["fake/user"])
+        self.assertTrue(self.wait_for(lambda: self.req("GET", "/status")[1]["busy"] == []))
+
+    def test_config_wirkt_ohne_neustart(self):
+        c = self.config()
+        c["plugins"]["fake"]["enabled"] = False
+        self.config(c, bom=True)
+        self.assertEqual(self.req("POST", "/fake/echo"), (403, {"error": "disabled"}))
+
+    def test_kaputte_config_bleibt_liegen(self):
+        (self.data / "config.json").write_text("{kaputt")
+        self.assertEqual(self.req("POST", "/fake/echo")[0], 200)   # letzte gültige Fassung gilt weiter
+        self.assertEqual((self.data / "config.json").read_text(), "{kaputt")
+        self.stop()
+        p = subprocess.run([str(EXE), "--host", "--data", str(self.data)], timeout=10)
+        self.assertEqual(p.returncode, 2)
+        self.assertEqual((self.data / "config.json").read_text(), "{kaputt")
+
+    def zip(self, name, files):
+        with zipfile.ZipFile(self.dir / name, "w") as z:
+            for n, d in files.items():
+                z.writestr(n, d)
+        shutil.copy(self.dir / name, self.addons / name)
+
+    def test_zip_im_laufenden_betrieb_und_aktualisieren(self):
+        files = {"neu/addon.json": json.dumps({**MANIFEST, "defaults": {"farbe": "gelb"}}), "neu/fake.exe": self.fake.read_bytes()}
+        self.zip("neu.zip", files)
+        self.assertTrue(self.wait_for(lambda: "neu" in self.req("GET", "/status")[1]["plugins"]), self.log())
+        self.assertEqual(self.req("POST", "/neu/echo")[1]["set"], "gelb")
+        self.assertTrue(self.wait_for(lambda: not (self.addons / "neu.zip").exists()))
+        files["neu/marke.txt"] = "2"
+        self.zip("neu.zip", files)
+        self.assertTrue(self.wait_for((self.addons / "neu" / "marke.txt").exists), self.log())
+        self.assertEqual(self.req("POST", "/neu/echo")[0], 200)
+
+    def test_zip_ohne_addon_und_mit_ausbruch(self):
+        self.zip("a.zip", {"irgendwas.txt": "x"})
+        self.assertTrue(self.wait_for((self.addons / "a.zip.ungueltig").exists), self.log())
+        self.zip("b.zip", {"../../ausbruch.txt": "x"})
+        self.assertTrue(self.wait_for((self.addons / "b.zip.ungueltig").exists), self.log())
+        self.assertEqual(list(EXE.parent.parent.glob("**/ausbruch.txt")), [])
+
+    def test_tray_meldet_neue_aktualisierte_und_kaputte_addons(self):
+        tray = subprocess.Popen([str(EXE), "--tray", "--data", str(self.data)])
+        self.addCleanup(tray.wait)
+        self.addCleanup(tray.kill)
+        f = self.data / "tray.log"
+        text = lambda: f.read_text(encoding="utf-8") if f.exists() else ""
+        time.sleep(2)
+        self.assertEqual(text(), "")   # vorhandene Add-ons werden nicht gemeldet
+        files = lambda n, t: {f"{n}/addon.json": json.dumps({**MANIFEST, "title": t}), f"{n}/fake.exe": self.fake.read_bytes()}
+        self.zip("eins.zip", files("eins", "Erstes"))
+        self.zip("zwei.zip", files("zwei", "Zweites"))
+        self.assertTrue(self.wait_for(lambda: "Add-ons hinzugefügt: Erstes, Zweites" in text(), 15), text() + self.log())
+        self.zip("eins.zip", files("eins", "Erstes"))
+        self.assertTrue(self.wait_for(lambda: "Add-ons aktualisiert: Erstes" in text(), 15), text() + self.log())
+        self.zip("quatsch.zip", {"x.txt": "x"})
+        self.assertTrue(self.wait_for(lambda: "Kein gültiges Add-on: quatsch.zip" in text(), 15), text() + self.log())
+        self.assertEqual(len(text().splitlines()), 3)
+
+    def test_exe_nur_im_eigenen_ordner(self):
+        self.write_addon(self.addons / "boese", {**MANIFEST, "exe": "..\\fake\\fake.exe"})
+        self.assertNotIn("boese", self.req("GET", "/status")[1]["plugins"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,161 @@
+# Poltergeist (core)
+
+Kleines Windows-Programm, über das Home Assistant (HA) einen PC bedient. Es kann selbst nichts, alle Funktionen kommen als Add-ons:
+`unlock` (entsperren), `power` (herunterfahren, Standby, abmelden), `powerplan` (Energieplan), `gw2` (Spiel starten).
+
+Nativ in C++ ohne Abhängigkeiten, eine exe (ca. 0,4 MB), im Leerlauf rund 7 MB RAM für beide Prozesse und 0 % CPU.
+
+## Aufbau
+
+```
+HA ──HTTP/LAN──► Poltergeist.exe --host   (SYSTEM, Aufgabe "beim Systemstart", Port 8766, http.sys)
+                   ├─ Token, Challenge-Response, Rate-Limit, Log
+                   ├─ Add-on als SYSTEM            (unlock, power, powerplan)
+                   └─ Add-on in der Benutzersitzung (gw2, Abmelden)
+                 Poltergeist.exe                (Tray-Symbol, normaler Benutzer)
+                 Poltergeist-Setup.exe          (dieselbe exe, außerhalb des Programmordners gestartet: Installation)
+```
+
+| Ort | Inhalt |
+|---|---|
+| `C:\Program Files\Poltergeist` | Programm und `addons\` (nur Administratoren dürfen schreiben, denn der Host läuft als SYSTEM) |
+| `C:\ProgramData\Poltergeist` | `config.json` (Token, Geheimnis, Einstellungen), `poltergeist.log`, PIN-Datei (nur SYSTEM + Administratoren) |
+| `C:\ProgramData\Poltergeist\logs\child.log` | Log der Add-ons in der Benutzersitzung |
+
+## Installieren
+
+1. `Poltergeist-Setup.exe` öffnen, lokale IP-Adresse von HA eingeben, "Installieren". Nur diese Adresse darf danach auf den Port.
+2. Tray-Symbol → "Add-on hinzufügen…" und die Zip-Dateien wählen, oder sie in den Add-on-Ordner kopieren. Kein Neustart nötig.
+3. Tray-Symbol → "Token kopieren" und "Geheimnis kopieren" für HA.
+4. Nur für `unlock`: PIN hinterlegen (Admin-PowerShell, `unlock\set-pin.ps1`).
+
+Aktualisieren: neues Setup öffnen. Deinstallieren: Windows-Einstellungen → Apps.
+
+Änderungen an `config.json` wirken sofort, nur `host` und `port` brauchen einen Neustart der Aufgabe "Poltergeist".
+
+## HTTP-API
+
+Alle Aufrufe brauchen den Header `X-Token`. Die Strecke HA → PC ist unverschlüsseltes HTTP im LAN.
+
+| Endpunkt | Antwort |
+|---|---|
+| `GET /status` | `{"plugins": {"unlock": {"enabled", "locked"}, …}, "busy": []}` |
+| `GET /challenge` | `{"nonce": ".."}`, gilt einmal und 30 s; eine neue ersetzt die alte |
+| `POST /<add-on>/<aktion>` | Antwort des Add-ons; in der Benutzersitzung `202 started` / `200 busy`; sonst `403`, `404`, `429` |
+
+`POST /unlock` (= `/unlock/unlock`) verlangt im Body `{"response": sha256(secret + nonce)}` als Hex, höchstens ein Aufruf pro 60 s.
+
+## Add-ons schreiben
+
+Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), verteilt als Zip mit genau diesem Ordner. Name: `a-z 0-9 _ -`.
+
+```json
+{
+  "title": "Beispiel",
+  "exe": "beispiel.exe",
+  "defaults": {"enabled": true, "farbe": "rot"},
+  "actions": {"los": {"auth": "token", "run_as": "system", "rate_limit": 0}},
+  "status": {"laeuft": {"process": "notepad.exe"}},
+  "status_command": false
+}
+```
+
+- Aufruf: `beispiel.exe los`. Einstellungen kommen als Umgebungsvariablen `SET_FARBE`, Felder aus dem JSON-Body als `ARG_<NAME>`.
+  Token und Geheimnis bekommt ein Add-on nie.
+- Antwort: erste Zeile auf stdout `<HTTP-Code> <JSON>`, z. B. `202 {"status": "started"}`. Danach darf es weiterarbeiten; weitere Zeilen landen im Log.
+- `auth`: `token` oder `challenge`. `run_as`: `system` oder `user` (Sitzung des Benutzers; keine stdout-Antwort, Log über `SET_LOG_FILE`).
+- `status` prüft, ob ein Programm läuft. Mit `status_command: true` liefert zusätzlich `beispiel.exe status` eigene Felder.
+- Add-ons mit `run_as: system` haben volle Rechte auf dem PC: nur aus vertrauenswürdiger Quelle installieren.
+
+## Entwickeln
+
+```powershell
+.\build-native.ps1
+```
+```powershell
+py -m unittest tests.test_native
+```
+
+Der Build braucht Visual Studio 2022 mit C++ und landet in `%USERPROFILE%\poltergeist-build\native`. Die Tests starten die echte exe auf Port 8798
+(nur localhost). Add-ons: `build-addon.ps1` im jeweiligen Ordner. Icon: `native\icon\build_icon.py`.
+API lokal prüfen (Admin-PowerShell): `scripts\test-api.ps1`.
+
+`poltergeist/`, `run.py`, `build.ps1`, `scripts/install.ps1` und `tests/test_host.py` sind die abgelöste Python-Fassung.
+
+## Home Assistant
+
+`secrets.yaml` (Werte aus dem Tray; `poltergeist_secret` ist das **Geheimnis**, nie das Token):
+```yaml
+poltergeist_token: "..."
+poltergeist_secret: "..."
+```
+
+`configuration.yaml` (IP des PCs `192.168.1.20`, Port `8766`):
+```yaml
+rest_command:
+  poltergeist_status:
+    url: "http://192.168.1.20:8766/status"
+    method: get
+    headers:
+      X-Token: !secret poltergeist_token
+  poltergeist_challenge:
+    url: "http://192.168.1.20:8766/challenge"
+    method: get
+    headers:
+      X-Token: !secret poltergeist_token
+  poltergeist_unlock:
+    url: "http://192.168.1.20:8766/unlock"
+    method: post
+    headers:
+      X-Token: !secret poltergeist_token
+    content_type: "application/json"
+    payload: '{"response": "{{ answer }}"}'
+  poltergeist_gw2_start:
+    url: "http://192.168.1.20:8766/gw2/start"
+    method: post
+    headers:
+      X-Token: !secret poltergeist_token
+```
+
+Skript (YAML neu laden bzw. HA neu starten; dann im Dashboard einen Button mit Aktion `script.poltergeist_unlock_und_gw2`):
+```yaml
+script:
+  poltergeist_unlock_und_gw2:
+    alias: PC entsperren und GW2 starten
+    mode: single
+    sequence:
+      # hier vorher dein WoL-/Strom-Schritt
+      - variables:
+          pc_secret: !secret poltergeist_secret
+      - repeat:   # warten, bis Poltergeist antwortet (max. 5 Minuten)
+          sequence:
+            - action: rest_command.poltergeist_status
+              response_variable: st
+              continue_on_error: true
+            - if: "{{ st is not defined or st.status != 200 }}"
+              then:
+                - delay: 5
+          until: "{{ (st is defined and st.status == 200) or repeat.index >= 60 }}"
+      - action: rest_command.poltergeist_challenge
+        response_variable: ch
+      - action: rest_command.poltergeist_unlock
+        data:
+          answer: "{{ (pc_secret ~ (ch.content if ch.content is mapping else ch.content | from_json).nonce) | sha256 }}"
+        response_variable: un
+      - if: "{{ un.status not in [200, 202] }}"
+        then:
+          - stop: "Poltergeist hat das Entsperren abgelehnt"
+            error: true
+      - repeat:   # warten, bis der PC entsperrt ist (max. 60 s)
+          sequence:
+            - delay: 3
+            - action: rest_command.poltergeist_status
+              response_variable: st2
+          until: "{{ (st2.content if st2.content is mapping else st2.content | from_json).plugins.unlock.locked == false or repeat.index >= 20 }}"
+      - delay: 10   # Desktop fertig laden lassen
+      - action: rest_command.poltergeist_gw2_start
+```
+
+**Unverifiziert (in HA zu prüfen):** dass `rest_command` die Antwort per `response_variable` liefert (`.status`, `.content`), dass
+`continue_on_error` bei Verbindungsfehlern greift und ob `rest_command` bei HTTP 403/429 die Antwort zurückgibt oder einen Fehler wirft.
+Bei Abweichungen das Log (`poltergeist.log`) lesen und die Skriptausgabe in HA (Entwicklerwerkzeuge → Aktionen) schicken.

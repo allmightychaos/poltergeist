@@ -1,0 +1,358 @@
+// Host: HTTP über http.sys, Token, Challenge-Response, Rate-Limit, Add-ons. Wartet blockierend, kein Polling.
+//   GET  /status              {"plugins": {name: {"enabled": .., ...}}, "busy": [..]}
+//   GET  /challenge           {"nonce": ".."}  einmalig, nonce_ttl Sekunden gültig, eine neue ersetzt die alte
+//   POST /<add-on>/<aktion>   Antwort des Add-ons; bei run_as "user" sofort 202 started / 200 busy
+// Challenge-Antwort im Body: {"response": sha256(secret + nonce) als Hex}
+#include "app.h"
+#include <ws2tcpip.h>
+#include <bcrypt.h>
+#include <http.h>
+#include <filesystem>
+#include <map>
+#include <mutex>
+#include <set>
+#include <thread>
+namespace fs = std::filesystem;
+
+static std::recursive_mutex g_lock;
+using Guard = std::lock_guard<std::recursive_mutex>;
+static Json g_cfg;
+static std::string g_nonce;
+static ULONGLONG g_nonce_until = 0;
+static std::map<std::string, ULONGLONG> g_last;   // "add-on/aktion" -> letzter Versuch
+static std::set<std::string> g_busy;              // laufende Benutzer-Aktionen
+
+static std::string hex(const unsigned char* p, size_t n) {
+    std::string o;
+    char t[3];
+    for (size_t i = 0; i < n; i++) { sprintf_s(t, "%02x", p[i]); o += t; }
+    return o;
+}
+static std::string random_hex() {
+    unsigned char b[16];
+    if (BCryptGenRandom(nullptr, b, sizeof b, BCRYPT_USE_SYSTEM_PREFERRED_RNG)) { log("FEHLER: kein Zufall verfügbar"); ExitProcess(4); }
+    return hex(b, sizeof b);
+}
+static std::string sha256(const std::string& s) {
+    unsigned char d[32];
+    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, (PUCHAR)s.data(), (ULONG)s.size(), d, sizeof d)) {
+        log("FEHLER: SHA-256 nicht verfügbar");
+        ExitProcess(4);
+    }
+    return hex(d, sizeof d);
+}
+static bool same(const std::string& a, const std::string& b) {   // Laufzeit hängt nicht vom Inhalt ab
+    unsigned char x = a.size() != b.size();
+    for (size_t i = 0; i < a.size(); i++) x |= a[i] ^ (i < b.size() ? b[i] : 0);
+    return !x;
+}
+
+// Config neu lesen und fehlende Standardwerte ergänzen. Änderungen wirken dadurch ohne Neustart (außer host/port).
+// Eine kaputte Datei wird nie überschrieben: dann gilt die letzte gültige Fassung weiter.
+static bool load_config(const std::vector<Addon>& addons) {
+    std::wstring path = data_dir() + L"\\config.json";
+    std::string text;
+    Json c = Json::object();
+    if (read_file(path, text)) {
+        if (!Json::parse(text, c) || c.type != Json::Obj) { log("FEHLER: config.json ist kein gültiges JSON"); return false; }
+    } else if (GetLastError() != ERROR_FILE_NOT_FOUND) { log("FEHLER: config.json nicht lesbar"); return false; }
+    std::string before = c.dump();
+    auto def = [&](const char* k, const Json& v) { if (!c.find(k)) c[k] = v; };
+    def("host", "0.0.0.0");
+    def("port", Json::number(8766));
+    if (c.str("token").empty()) c["token"] = random_hex();     // Header X-Token
+    if (c.str("secret").empty()) c["secret"] = random_hex();   // Geheimnis der Challenge-Antwort, geht nie über die Leitung
+    def("nonce_ttl", Json::number(30));
+    Json alias = Json::object();
+    alias["/unlock"] = "/unlock/unlock";
+    def("aliases", alias);
+    def("plugins", Json::object());
+    for (auto& a : addons) {
+        Json& s = c["plugins"][a.name];
+        if (s.type != Json::Obj) s = Json::object();
+        if (auto d = a.manifest.find("defaults"))
+            for (size_t i = 0; i < d->k.size(); i++) if (!s.find(d->k[i])) s[d->k[i]] = d->a[i];
+        if (!s.find("enabled")) s["enabled"] = true;
+    }
+    if (c.dump() != before && !write_file(path, c.dump(2))) log("FEHLER: config.json nicht schreibbar");
+    g_cfg = std::move(c);
+    return true;
+}
+
+static void add_vars(Vars& out, const char* prefix, const Json* src) {
+    if (!src || src->type != Json::Obj) return;
+    for (size_t i = 0; i < src->k.size(); i++) {
+        std::string k = src->k[i];
+        bool ok = !k.empty() && k.size() <= 32;
+        for (char& c : k) {
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) ok = false;
+            else c = (char)toupper(c);
+        }
+        const Json& v = src->a[i];
+        if (!ok || v.type == Json::Null || v.type == Json::Arr || v.type == Json::Obj) continue;
+        out.push_back({ prefix + k, v.type == Json::Bool ? (v.b ? "true" : "false") : v.s });
+    }
+}
+// Einstellungen als SET_<NAME>, Felder aus dem Anfrage-Body als ARG_<NAME>. Token und Geheimnis bekommt ein Add-on nie.
+static Vars make_vars(const Addon& a, const Json* body) {
+    Vars v;
+    add_vars(v, "SET_", g_cfg["plugins"].find(a.name));
+    add_vars(v, "ARG_", body);
+    v.push_back({ "SET_LOG_FILE", g_cfg.str("child_log_file", narrow(data_dir() + L"\\logs\\child.log")) });
+    return v;
+}
+
+static Reply error(int code, const char* msg) { Reply r; r.code = code; r.body["error"] = msg; return r; }
+static Reply state(int code, const char* msg) { Reply r; r.code = code; r.body["status"] = msg; return r; }
+
+static Reply status(const std::vector<Addon>& addons) {
+    Json plugins = Json::object(), busy = Json::array();
+    for (auto& a : addons) {
+        Json info = Json::object();
+        Vars vars;
+        {
+            Guard l(g_lock);
+            info["enabled"] = g_cfg["plugins"][a.name].flag("enabled", true);
+            vars = make_vars(a, nullptr);
+        }
+        if (auto st = a.manifest.find("status"))          // {"feld": {"process": "x.exe"}} -> läuft das Programm?
+            for (size_t i = 0; i < st->k.size(); i++) info[st->k[i]] = process_running(widen(st->a[i].str("process")));
+        if (a.manifest.flag("status_command", false)) {   // "<exe> status" liefert weitere Felder
+            Reply s = run_system(a, "status", vars, 5000);
+            for (size_t i = 0; i < s.body.k.size(); i++) info[s.body.k[i]] = s.body.a[i];
+        }
+        plugins[a.name] = info;
+    }
+    Guard l(g_lock);
+    for (auto& b : g_busy) busy.a.push_back(b);
+    Reply r;
+    r.code = 200;
+    r.body["plugins"] = plugins;
+    r.body["busy"] = busy;
+    return r;
+}
+
+static Reply action(const Addon& a, const std::string& name, const Json& body, const std::string& ip) {
+    auto acts = a.manifest.find("actions");
+    auto act = acts ? acts->find(name) : nullptr;
+    if (!act) return error(404, "not found");
+    std::string key = a.name + "/" + name;
+    bool user = act->str("run_as", "system") == "user";
+    Vars vars;
+    {
+        Guard l(g_lock);
+        if (!g_cfg["plugins"][a.name].flag("enabled", false)) {
+            log(ip + " " + key + " abgewiesen: Add-on ist aus (enabled=false)");
+            return error(403, "disabled");
+        }
+        ULONGLONG now = GetTickCount64(), limit = (ULONGLONG)act->num("rate_limit", 0) * 1000;
+        if (limit) {
+            auto it = g_last.find(key);
+            if (it != g_last.end() && now - it->second < limit) {
+                log(ip + " " + key + " abgewiesen: Rate-Limit");
+                return error(429, "rate_limited");
+            }
+            g_last[key] = now;   // jeder Aufruf mit gültigem Token zählt, auch mit falscher Antwort
+        }
+        if (act->str("auth", "token") != "token") {   // "challenge"; Unbekanntes gilt als challenge, nie als lockerer
+            std::string nonce = g_nonce;
+            g_nonce.clear();     // jede Nonce gilt genau einmal, auch bei falscher Antwort
+            if (nonce.empty() || now > g_nonce_until || !same(body.str("response"), sha256(g_cfg.str("secret") + nonce))) {
+                log(ip + " " + key + " abgewiesen: Challenge-Antwort ungültig oder abgelaufen");
+                return error(403, "forbidden");
+            }
+        }
+        if (user && !g_busy.insert(key).second) return state(200, "busy");
+        vars = make_vars(a, &body);
+    }
+    log(ip + " " + key);
+    if (!user) return run_system(a, name, vars, 10000);
+    std::thread([a, name, key, vars] {
+        int code = run_user(a, name, vars);
+        log(key + ": beendet, Exit-Code " + std::to_string(code));
+        Guard l(g_lock);
+        g_busy.erase(key);
+    }).detach();
+    return state(202, "started");
+}
+
+// ---------------------------------------------------------------- HTTP
+struct Request { HTTP_REQUEST_ID id; HTTP_VERB verb; std::string path, ip; };
+
+static void respond(HANDLE q, HTTP_REQUEST_ID id, const Reply& r) {
+    std::string body = r.body.dump();
+    HTTP_RESPONSE resp = {};
+    resp.StatusCode = (USHORT)r.code;
+    auto& type = resp.Headers.KnownHeaders[HttpHeaderContentType];
+    type.pRawValue = "application/json";
+    type.RawValueLength = 16;
+    HTTP_DATA_CHUNK chunk = {};
+    chunk.DataChunkType = HttpDataChunkFromMemory;
+    chunk.FromMemory.pBuffer = body.data();
+    chunk.FromMemory.BufferLength = (ULONG)body.size();
+    resp.EntityChunkCount = 1;
+    resp.pEntityChunks = &chunk;
+    HttpSendHttpResponse(q, id, 0, &resp, nullptr, nullptr, nullptr, 0, nullptr, nullptr);
+}
+
+static Json read_body(HANDLE q, HTTP_REQUEST_ID id) {
+    std::string text;
+    char buf[1024];
+    ULONG n;
+    while (text.size() <= 4096 && HttpReceiveRequestEntityBody(q, id, 0, buf, sizeof buf, &n, nullptr) == NO_ERROR) text.append(buf, n);
+    Json j;
+    if (text.size() > 4096 || !Json::parse(text, j) || j.type != Json::Obj) j = Json::object();
+    return j;
+}
+
+static Reply handle(HANDLE q, const Request& rq) {   // der Token ist hier schon geprüft
+    if (rq.verb == HttpVerbGET && rq.path == "/challenge") {
+        Guard l(g_lock);
+        g_nonce = random_hex();
+        g_nonce_until = GetTickCount64() + (ULONGLONG)g_cfg.num("nonce_ttl", 30) * 1000;
+        log(rq.ip + " Challenge ausgegeben");
+        Reply r;
+        r.code = 200;
+        r.body["nonce"] = g_nonce;
+        return r;
+    }
+    auto addons = scan_addons();
+    {
+        Guard l(g_lock);
+        load_config(addons);
+    }
+    if (rq.verb == HttpVerbGET && rq.path == "/status") return status(addons);
+    size_t sep = rq.path.find('/', 1);
+    if (rq.verb == HttpVerbPOST && sep != std::string::npos)
+        for (auto& a : addons)
+            if (rq.path.substr(1, sep - 1) == a.name) return action(a, rq.path.substr(sep + 1), read_body(q, rq.id), rq.ip);
+    return error(404, "not found");
+}
+
+static void serve(HANDLE q) {
+    std::vector<ULONGLONG> buf(2048);   // 16 KB, passend ausgerichtet
+    auto req = (HTTP_REQUEST*)buf.data();
+    for (;;) {
+        ULONG n = 0;
+        ULONG e = HttpReceiveHttpRequest(q, HTTP_NULL_ID, 0, req, (ULONG)(buf.size() * 8), &n, nullptr);
+        if (e == ERROR_MORE_DATA) { respond(q, req->RequestId, error(431, "too large")); continue; }
+        if (e == ERROR_CONNECTION_INVALID) continue;
+        if (e != NO_ERROR) { log("FEHLER: HTTP-Empfang (Fehler " + std::to_string(e) + ")"); Sleep(1000); continue; }
+
+        Request rq{ req->RequestId, req->Verb };
+        rq.path = narrow(std::wstring(req->CookedUrl.pAbsPath, req->CookedUrl.AbsPathLength / sizeof(wchar_t)));
+        char ip[64] = "?";
+        auto sa = req->Address.pRemoteAddress;
+        if (sa->sa_family == AF_INET) inet_ntop(AF_INET, &((sockaddr_in*)sa)->sin_addr, ip, sizeof ip);
+        else inet_ntop(AF_INET6, &((sockaddr_in6*)sa)->sin6_addr, ip, sizeof ip);
+        rq.ip = ip;
+        std::string token;
+        for (USHORT i = 0; i < req->Headers.UnknownHeaderCount; i++) {
+            auto& h = req->Headers.pUnknownHeaders[i];
+            if (h.NameLength == 7 && !_strnicmp(h.pName, "X-Token", 7)) token.assign(h.pRawValue, h.RawValueLength);
+        }
+        bool ok;
+        {
+            Guard l(g_lock);
+            ok = same(token, g_cfg.str("token"));
+            if (auto al = g_cfg.find("aliases")) rq.path = al->str(rq.path, rq.path);
+        }
+        if (!ok) {
+            log(rq.ip + " " + rq.path + ": falscher Token");
+            respond(q, rq.id, error(403, "forbidden"));
+            continue;
+        }
+        std::thread([q, rq] { respond(q, rq.id, handle(q, rq)); }).detach();
+    }
+}
+
+// ---------------------------------------------------------------- Add-on-Ordner: abgelegte .zip-Dateien auspacken
+// false = später noch einmal versuchen (Datei wird noch kopiert oder das Add-on läuft gerade)
+static bool install_zip(const fs::path& zip) {
+    HANDLE h = CreateFileW(zip.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    CloseHandle(h);
+    std::error_code ec;
+    fs::path root = addons_dir(), tmp = root / L".auspacken", old = root / L".alt";
+    fs::remove_all(tmp, ec);
+    fs::remove_all(old, ec);
+    fs::create_directory(tmp, ec);
+    bool found = false, retry = false;
+    if (unpack_zip(zip, tmp))
+        for (auto& d : fs::directory_iterator(tmp, ec)) {
+            if (!fs::exists(d.path() / L"addon.json", ec)) continue;
+            found = true;
+            fs::path dst = root / d.path().filename();
+            bool had = fs::exists(dst, ec);
+            if (had) {
+                fs::rename(dst, old, ec);
+                if (ec) { retry = true; break; }
+            }
+            fs::rename(d.path(), dst, ec);
+            if (ec) {
+                if (had) fs::rename(old, dst, ec);
+                retry = true;
+                break;
+            }
+            fs::remove_all(old, ec);
+            log("Add-on '" + narrow(dst.filename().wstring()) + "' installiert");
+        }
+    fs::remove_all(tmp, ec);
+    if (retry) return false;
+    if (found) fs::remove(zip, ec);
+    else {
+        log("FEHLER: " + narrow(zip.filename().wstring()) + " enthält kein Add-on");
+        MoveFileExW(zip.c_str(), (zip.wstring() + L".ungueltig").c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+    return true;
+}
+
+static void install_zips() {
+    for (int attempt = 0; attempt < 60; attempt++) {
+        bool done = true;
+        std::error_code ec;
+        std::vector<fs::path> zips;
+        for (auto& f : fs::directory_iterator(addons_dir(), ec))
+            if (!_wcsicmp(f.path().extension().c_str(), L".zip")) zips.push_back(f.path());
+        for (auto& z : zips) done = install_zip(z) && done;
+        if (done) return;
+        Sleep(1000);
+    }
+    log("FEHLER: ein Add-on ließ sich nicht installieren (Datei gesperrt oder Add-on läuft)");
+}
+
+static void watch_addons() {
+    HANDLE h = FindFirstChangeNotificationW(addons_dir().c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
+    install_zips();
+    while (h != INVALID_HANDLE_VALUE && WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0) {
+        FindNextChangeNotification(h);
+        install_zips();
+    }
+}
+
+int run_host() {
+    std::error_code ec;
+    fs::create_directories(data_dir() + L"\\logs", ec);
+    fs::create_directories(addons_dir(), ec);
+    log_to(data_dir() + L"\\poltergeist.log");
+    auto addons = scan_addons();
+    if (!load_config(addons)) return 2;
+    if (!g_cfg.str("log_file").empty()) log_to(widen(g_cfg.str("log_file")));
+
+    std::string port = std::to_string(g_cfg.num("port", 8766)), bind = g_cfg.str("host");
+    if (bind == "0.0.0.0") bind = "+";                    // http.sys: alle Adressen
+    else if (bind == "127.0.0.1") bind = "localhost";     // geht auch ohne Adminrechte (Entwicklung)
+    HANDLE q = nullptr;
+    ULONG e = HttpInitialize(HTTPAPI_VERSION_1, HTTP_INITIALIZE_SERVER, nullptr);
+    if (!e) e = HttpCreateHttpHandle(&q, 0);
+    if (!e) e = HttpAddUrl(q, widen("http://" + bind + ":" + port + "/").c_str(), nullptr);
+    if (e) { log("FEHLER: Port " + port + " nicht nutzbar (Fehler " + std::to_string(e) + ")"); return 3; }
+
+    CreateMutexW(nullptr, FALSE, L"Global\\" APP_NAME L".Host");   // daran erkennt das Tray, dass der Host läuft
+    std::string names;
+    for (auto& a : addons) names += (names.empty() ? "" : ", ") + a.name;
+    log("Start. Port " + port + ", Add-ons: " + (names.empty() ? "keine" : names));
+    std::thread(watch_addons).detach();
+    serve(q);
+    return 0;
+}

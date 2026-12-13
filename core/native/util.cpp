@@ -1,0 +1,105 @@
+#include "app.h"
+#include <algorithm>
+#include <mutex>
+
+static std::wstring g_data, g_log;
+static std::mutex g_log_lock;
+
+std::wstring widen(const std::string& s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+    return w;
+}
+std::string narrow(const std::wstring& s) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0, nullptr, nullptr);
+    std::string o(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), o.data(), n, nullptr, nullptr);
+    return o;
+}
+
+std::wstring exe_path() {
+    wchar_t p[1024];
+    return std::wstring(p, GetModuleFileNameW(nullptr, p, 1024));
+}
+std::wstring exe_dir() {
+    std::wstring s = exe_path();
+    return s.substr(0, s.find_last_of(L'\\'));
+}
+std::wstring data_dir() {
+    if (!g_data.empty()) return g_data;
+    wchar_t p[512];
+    DWORD n = GetEnvironmentVariableW(L"ProgramData", p, 512);
+    return (n ? std::wstring(p, n) : std::wstring(L"C:\\ProgramData")) + L"\\" APP_NAME;
+}
+void set_data_dir(const std::wstring& dir) { g_data = dir; }
+std::wstring addons_dir() { return exe_dir() + L"\\addons"; }
+
+bool read_file(const std::wstring& path, std::string& out) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    out.clear();
+    char buf[4096];
+    DWORD n = 0;
+    BOOL ok;
+    while ((ok = ReadFile(h, buf, sizeof buf, &n, nullptr)) && n && out.size() < (1 << 20)) out.append(buf, n);
+    DWORD err = ok ? 0 : GetLastError();
+    CloseHandle(h);
+    SetLastError(err);
+    return ok;
+}
+bool write_file(const std::wstring& path, const std::string& text) {
+    std::wstring tmp = path + L".neu";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    bool ok = WriteFile(h, text.data(), (DWORD)text.size(), &n, nullptr) && n == text.size();
+    CloseHandle(h);
+    return ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
+void log_to(const std::wstring& path) { g_log = path; }
+void log(const std::string& msg) {
+    if (g_log.empty()) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char ts[32];
+    sprintf_s(ts, "%04d-%02d-%02d %02d:%02d:%02d  ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    std::string line = ts + msg;
+    for (char& c : line) if (c == '\n' || c == '\r') c = ' ';   // keine untergeschobenen Log-Zeilen
+    line += "\r\n";
+    std::lock_guard<std::mutex> l(g_log_lock);
+    HANDLE h = CreateFileW(g_log.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD n;
+    WriteFile(h, line.data(), (DWORD)line.size(), &n, nullptr);
+    CloseHandle(h);
+}
+
+static bool simple_name(const std::string& s) {
+    if (s.empty() || s.size() > 32) return false;
+    for (char c : s) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
+    return true;
+}
+
+std::vector<Addon> scan_addons() {
+    std::vector<Addon> out;
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW((addons_dir() + L"\\*").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    do {
+        if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        Addon a;
+        a.name = narrow(f.cFileName);
+        a.dir = addons_dir() + L"\\" + f.cFileName;
+        std::string text;
+        if (!simple_name(a.name) || !read_file(a.dir + L"\\addon.json", text) || !Json::parse(text, a.manifest)) continue;
+        std::string exe = a.manifest.str("exe");
+        if (exe.empty() || exe.find_first_of("\\/:\"") != std::string::npos) continue;   // nur eine exe im eigenen Ordner
+        out.push_back(std::move(a));
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+    std::sort(out.begin(), out.end(), [](const Addon& x, const Addon& y) { return x.name < y.name; });
+    return out;
+}
