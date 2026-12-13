@@ -22,17 +22,17 @@ PCs mit Modern Standby (S0) statt S3 werden nicht unterstützt.
 ```yaml
 rest_command:
   poltergeist_shutdown:
-    url: "http://192.168.1.20:8766/power/shutdown"
+    url: "http://<PC-IP>:8766/power/shutdown"
     method: post
     headers:
       X-Token: !secret poltergeist_token
   poltergeist_sleep:
-    url: "http://192.168.1.20:8766/power/sleep"
+    url: "http://<PC-IP>:8766/power/sleep"
     method: post
     headers:
       X-Token: !secret poltergeist_token
   poltergeist_logoff:
-    url: "http://192.168.1.20:8766/power/logoff"
+    url: "http://<PC-IP>:8766/power/logoff"
     method: post
     headers:
       X-Token: !secret poltergeist_token
