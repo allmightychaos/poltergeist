@@ -16,7 +16,7 @@ Auswahl mit Anzeige des aktiven Plans:
 ```yaml
 rest_command:
   poltergeist_powerplan:
-    url: "http://192.168.1.20:8766/powerplan/set"
+    url: "http://<PC-IP>:8766/powerplan/set"
     method: post
     headers:
       X-Token: !secret poltergeist_token
@@ -24,7 +24,7 @@ rest_command:
     payload: '{"plan": "{{ plan }}"}'
 
 rest:
-  - resource: "http://192.168.1.20:8766/status"
+  - resource: "http://<PC-IP>:8766/status"
     headers:
       X-Token: !secret poltergeist_token
     scan_interval: 30
