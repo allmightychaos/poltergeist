@@ -1,12 +1,32 @@
-# GW2 Autostart
+# gw2 – Guild Wars 2 starten (Add-on für Poltergeist)
 
->
-> **Neu (2026-10-22): Plugin `poltergeist_gw2/`** für den Kern (`../core/`): dieselbe Erkennungs- und Klicklogik, aber als Aktion
-> `POST /gw2/start`, die als Kindprozess in der Benutzersitzung läuft. Einrichtung und Einstellungen: `../core/README.md`.
-> Das hier beschriebene **eigenständige Tray-Programm** (`gw2_autostart.py`) bleibt unverändert, solange es produktiv läuft; es
-> wird abgelöst, sobald das Plugin im Betrieb bestätigt ist (dann entfällt es, die Logik steckt doppelt in beiden Dateien).
+Add-on `gw2` für [Poltergeist](../README.md) (künftiges Repo `poltergeist-gw2`): `POST /gw2/start` startet `Gw2-64.exe`, klickt im Launcher per
+Bilderkennung (OpenCV Template Matching) "Anmelden" und "Spielen". Bedient wird nur der **Launcher**, im Spiel selbst wird nichts automatisiert.
+Der PC muss angemeldet und entsperrt sein (dafür gibt es `unlock`). Auf dem PC des Nutzers bestätigt (Start über den HA-Button).
 
-Tray-Programm für Windows, das Guild Wars 2 per Home Assistant (oder jedem HTTP-Aufruf) startet:
+| Datei | Zweck |
+|---|---|
+| `addon.json` | Manifest: Aktionen `start` und `diag` (beide `run_as: user`), Status `running` (`Gw2-64.exe` läuft), Einstellungen |
+| `run_addon.py` | Einstieg von `gw2.exe` (`start`, `diag`, `check`); Einstellungen kommen als `SET_<NAME>`, Log nach `SET_LOG_FILE` |
+| `poltergeist_gw2/` | Erkennungs- und Klicklogik (Python-Paket, vom Add-on weiter genutzt) |
+| `build-addon.ps1` | baut mit PyInstaller `gw2.exe` samt Bildern aus `images\` und packt `gw2.zip` (Python mit PyInstaller nötig) |
+| `images/` | Vorlagen der Buttons "Anmelden" und "Spielen" |
+
+Einstellungen (`plugins.gw2` in der `config.json`): `enabled`, `gw2_exe` (Standard: Pfad des Nutzers `C:\Program Files\Guild Wars 2\Gw2-64.exe`, anpassen),
+`images_dir`, `threshold` (0,80), `login_timeout` (120 s), `play_timeout` (180 s). HA-YAML für `/gw2/start`: `../core/README.md`.
+
+Bauen: `.\build-addon.ps1`, Ergebnis ist eine Zip zum Hinzufügen über das Tray (rund 72 MB wegen Python und OpenCV). Den Ablauf ohne Klicks prüft
+die Aktion `diag` (loggt Rechte, Desktop, Cursor).
+
+---
+
+## Älteres eigenständiges Tray-Programm (Legacy)
+
+Alles unten beschreibt das frühere eigenständige Programm `gw2_autostart.py` (Port 8765, eigenes Tray, eigener Token). Es ist durch das
+Add-on abgelöst und bleibt nur, bis es der Nutzer entfernt. Für neue Einrichtungen nicht verwenden.
+
+
+Tray-Programm für Windows (Legacy), das Guild Wars 2 per Home Assistant (oder jedem HTTP-Aufruf) startet:
 `Gw2-64.exe` starten → "Anmelden" klicken → "Spielen" klicken. Die Buttons werden per Bilderkennung
 (OpenCV Template Matching) gefunden, es wird nur der **Launcher** bedient, im Spiel selbst nichts automatisiert.
 
