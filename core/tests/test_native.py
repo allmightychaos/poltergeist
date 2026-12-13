@@ -230,6 +230,21 @@ class Native(unittest.TestCase):
         self.assertTrue(self.wait_for(lambda: "Kein gültiges Add-on: quatsch.zip" in text(), 15), text() + self.log())
         self.assertEqual(len(text().splitlines()), 3)
 
+    def test_einrichten_schaltet_nur_bei_erfolg_ein(self):
+        run = lambda name: subprocess.run([str(EXE), "--setup", name, "--data", str(self.data)], timeout=10).returncode
+        self.write_addon(self.addons / "neu", {**MANIFEST, "setup": "Einrichten…", "defaults": {"enabled": False, "code": 1}})
+        self.assertEqual(run("neu"), 1)
+        self.assertEqual(self.req("POST", "/neu/echo"), (403, {"error": "disabled"}))
+        c = self.config()
+        c["plugins"]["neu"]["code"] = 0
+        self.config(c)
+        self.assertEqual(run("neu"), 0)
+        self.assertEqual(self.req("POST", "/neu/echo")[0], 200)   # gilt ohne Neustart
+        c["plugins"]["neu"]["enabled"] = True
+        self.assertEqual(self.config(), c)                        # sonst bleibt alles gleich
+        self.assertEqual(self.req("POST", "/neu/setup")[0], 404)  # nicht über das Netz erreichbar
+        self.assertEqual((run("fake"), run("gibtsnicht")), (2, 2))   # ohne "setup" bzw. unbekannt
+
     def test_exe_nur_im_eigenen_ordner(self):
         self.write_addon(self.addons / "boese", {**MANIFEST, "exe": "..\\fake\\fake.exe"})
         self.assertNotIn("boese", self.req("GET", "/status")[1]["plugins"])

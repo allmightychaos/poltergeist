@@ -5,8 +5,9 @@
 #include <shellapi.h>
 #include <map>
 #include <set>
+#include <thread>
 
-enum { WM_TRAY = WM_APP + 1, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_TOKEN, ID_SECRET, ID_CONFIG, ID_EXIT };
+enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_TOKEN, ID_SECRET, ID_CONFIG, ID_EXIT, ID_SETUP = 100 };
 static UINT g_taskbar_created;
 static NOTIFYICONDATAW g_icon = { sizeof g_icon };
 
@@ -20,12 +21,47 @@ static void elevated(HWND w, const wchar_t* file, const std::wstring& args) {
     ShellExecuteW(w, L"runas", file, args.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
+static void notify(const wchar_t* title, const std::wstring& text, DWORD kind) {
+    NOTIFYICONDATAW n = g_icon;
+    n.uFlags = NIF_INFO;
+    n.dwInfoFlags = kind;
+    wcsncpy_s(n.szInfoTitle, title, _TRUNCATE);
+    wcsncpy_s(n.szInfo, text.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &n);
+    log(narrow(std::wstring(title) + L": " + text));   // nur in der Entwicklung, sonst hat das Tray kein Log
+}
+
+// Einrichten mit Adminrechten starten und das Ergebnis melden, ohne das Tray solange zu blockieren
+static void start_setup(HWND w, const Addon& a) {
+    std::wstring self = exe_path(), args = L"--setup " + widen(a.name);
+    SHELLEXECUTEINFOW x = { sizeof x };
+    x.fMask = SEE_MASK_NOCLOSEPROCESS;
+    x.hwnd = w;
+    x.lpVerb = L"runas";
+    x.lpFile = self.c_str();
+    x.lpParameters = args.c_str();
+    x.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&x) || !x.hProcess) return;   // Windows-Abfrage abgelehnt
+    auto title = new std::wstring(widen(a.manifest.str("title", a.name)));
+    std::thread([w, title, h = x.hProcess] {
+        DWORD code = 1;
+        WaitForSingleObject(h, INFINITE);
+        GetExitCodeProcess(h, &code);
+        CloseHandle(h);
+        if (!PostMessageW(w, WM_SETUP_DONE, code, (LPARAM)title)) delete title;
+    }).detach();
+}
+
 static void show_menu(HWND w) {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_GRAYED, ID_STATE, host_running() ? APP_NAME L" läuft" : APP_NAME L" läuft nicht");
     auto addons = scan_addons();
     if (addons.empty()) AppendMenuW(m, MF_GRAYED, ID_STATE, L"Keine Add-ons installiert");
-    for (auto& a : addons) AppendMenuW(m, MF_GRAYED, ID_STATE, (L"   " + widen(a.manifest.str("title", a.name))).c_str());
+    for (size_t i = 0; i < addons.size(); i++) {
+        std::wstring text = L"   " + widen(addons[i].manifest.str("title", addons[i].name)), setup = widen(addons[i].manifest.str("setup"));
+        if (setup.empty()) AppendMenuW(m, MF_GRAYED, ID_STATE, text.c_str());
+        else AppendMenuW(m, 0, ID_SETUP + i, (text + L": " + setup).c_str());
+    }
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, 0, ID_ADD, L"Add-on hinzufügen…");
     AppendMenuW(m, 0, ID_FOLDER, L"Add-on-Ordner öffnen");
@@ -49,6 +85,7 @@ static void show_menu(HWND w) {
     case ID_SECRET: elevated(w, exe_path().c_str(), L"--copy secret"); break;
     case ID_CONFIG: elevated(w, (std::wstring(windir) + L"\\System32\\notepad.exe").c_str(), L"\"" + data_dir() + L"\\config.json\""); break;
     case ID_EXIT: DestroyWindow(w); break;
+    default: if (id >= ID_SETUP) start_setup(w, addons[id - ID_SETUP]);
     }
 }
 
@@ -58,6 +95,13 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_TRAY:
         if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) show_menu(w);
         return 0;
+    case WM_SETUP_DONE: {   // 0 = eingerichtet, 1 = abgebrochen, sonst Fehler
+        auto title = (std::wstring*)lp;
+        if (!wp) notify(title->c_str(), L"Eingerichtet und eingeschaltet", NIIF_INFO);
+        else if (wp != 1) notify(title->c_str(), L"Konnte nicht eingerichtet werden", NIIF_ERROR);
+        delete title;
+        return 0;
+    }
     case WM_DESTROY:
         Shell_NotifyIconW(NIM_DELETE, &g_icon);
         PostQuitMessage(0);
@@ -89,16 +133,6 @@ static std::set<std::wstring> files(const wchar_t* pattern) {
     do out.insert(f.cFileName); while (FindNextFileW(h, &f));
     FindClose(h);
     return out;
-}
-
-static void notify(const wchar_t* title, const std::wstring& text, DWORD kind) {
-    NOTIFYICONDATAW n = g_icon;
-    n.uFlags = NIF_INFO;
-    n.dwInfoFlags = kind;
-    wcsncpy_s(n.szInfoTitle, title, _TRUNCATE);
-    wcsncpy_s(n.szInfo, text.c_str(), _TRUNCATE);
-    Shell_NotifyIconW(NIM_MODIFY, &n);
-    log(narrow(std::wstring(title) + L": " + text));   // nur in der Entwicklung, sonst hat das Tray kein Log
 }
 
 static std::wstring join(const std::vector<std::wstring>& v) {

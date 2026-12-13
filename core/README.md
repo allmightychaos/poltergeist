@@ -27,7 +27,7 @@ HA ──HTTP/LAN──► Poltergeist.exe --host   (SYSTEM, Aufgabe "beim Syste
 1. `Poltergeist-Setup.exe` öffnen, lokale IP-Adresse von HA eingeben, "Installieren". Nur diese Adresse darf danach auf den Port.
 2. Tray-Symbol → "Add-on hinzufügen…" und die Zip-Dateien wählen, oder sie in den Add-on-Ordner kopieren. Kein Neustart nötig.
 3. Tray-Symbol → "Token kopieren" und "Geheimnis kopieren" für HA.
-4. Nur für `unlock`: PIN hinterlegen (Admin-PowerShell, `unlock\set-pin.ps1`).
+4. Nur für `unlock`: Tray-Symbol → "Entsperren: PIN hinterlegen…". Das schaltet das Entsperren auch ein.
 
 Aktualisieren: neues Setup öffnen. Deinstallieren: Windows-Einstellungen → Apps.
 
@@ -65,6 +65,8 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
 - Antwort: erste Zeile auf stdout `<HTTP-Code> <JSON>`, z. B. `202 {"status": "started"}`. Danach darf es weiterarbeiten; weitere Zeilen landen im Log.
 - `auth`: `token` oder `challenge`. `run_as`: `system` oder `user` (Sitzung des Benutzers; keine stdout-Antwort, Log über `SET_LOG_FILE`).
 - `status` prüft, ob ein Programm läuft. Mit `status_command: true` liefert zusätzlich `beispiel.exe status` eigene Felder.
+- `"setup": "PIN hinterlegen…"` macht aus dem Add-on einen Menüpunkt im Tray. Er startet `beispiel.exe setup` mit Adminrechten und den
+  `SET_`-Variablen; das Add-on zeigt sein eigenes Fenster. Exit-Code 0 schaltet es ein, 1 heißt abgebrochen. Übers Netz nicht erreichbar.
 - Add-ons mit `run_as: system` haben volle Rechte auf dem PC: nur aus vertrauenswürdiger Quelle installieren.
 
 ## Entwickeln

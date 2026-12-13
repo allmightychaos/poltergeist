@@ -330,6 +330,22 @@ static void watch_addons() {
     }
 }
 
+// Add-on einrichten (Adminrechte, vom Tray aus): Das Add-on zeigt sein eigenes Fenster. Endet es mit 0, wird es eingeschaltet.
+// Der laufende Host liest die Config bei jeder Anfrage neu, ein Neustart ist nicht nötig.
+int setup_addon(const std::string& name) {
+    auto addons = scan_addons();
+    for (auto& a : addons) {
+        if (a.name != name || a.manifest.str("setup").empty()) continue;
+        if (!load_config(addons)) return 2;
+        int code = run_setup(a, make_vars(a, nullptr));
+        if (code) return code;
+        if (!load_config(addons)) return 2;   // könnte sich inzwischen geändert haben
+        g_cfg["plugins"][name]["enabled"] = true;
+        return write_file(data_dir() + L"\\config.json", g_cfg.dump(2)) ? 0 : 2;
+    }
+    return 2;
+}
+
 int run_host() {
     std::error_code ec;
     fs::create_directories(data_dir() + L"\\logs", ec);

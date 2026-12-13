@@ -188,6 +188,23 @@ int run_user(const Addon& a, const std::string& action, const Vars& vars) {
     return (int)code;
 }
 
+int run_setup(const Addon& a, const Vars& vars) {
+    wchar_t* own = GetEnvironmentStringsW();
+    auto env = make_env(own, vars);
+    FreeEnvironmentStringsW(own);
+    std::wstring cmd = command(a, "setup");
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                        env.data(), a.dir.c_str(), &si, &pi)) return -1;
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return (int)code;
+}
+
 int run_hidden(std::wstring cmd) {
     STARTUPINFOW si = { sizeof si };
     PROCESS_INFORMATION pi = {};

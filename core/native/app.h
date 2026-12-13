@@ -32,11 +32,13 @@ struct Reply { int code = 500; Json body; };
 bool process_running(const std::wstring& exe);
 Reply run_system(const Addon& a, const std::string& action, const Vars& vars, DWORD timeout_ms);
 int run_user(const Addon& a, const std::string& action, const Vars& vars);   // Exit-Code, -1 = nicht gestartet
+int run_setup(const Addon& a, const Vars& vars);   // "<exe> setup" mit eigenem Fenster -> Exit-Code, -1 = nicht gestartet
 int run_hidden(std::wstring cmd);                 // Windows-Werkzeug ohne Fenster -> Exit-Code, -1 = nicht gestartet
 bool unpack_zip(const std::wstring& zip, const std::wstring& target);
 
 // host.cpp, tray.cpp, setup.cpp
 int run_host();
+int setup_addon(const std::string& name);
 int run_tray(bool dev);
 bool host_running();
 std::wstring install_dir();

@@ -22,5 +22,6 @@ int main(int argc, char** argv) {
     } else if (!strcmp(a, "status")) puts("200 {\"farbe\": \"blau\"}");
     else if (!strcmp(a, "garbage")) puts("kein json");
     else if (!strcmp(a, "user")) Sleep(1000);
+    else if (!strcmp(a, "setup")) return atoi(env(L"SET_CODE"));   // Einrichten: Ergebnis steht in den Einstellungen
     return 0;
 }
