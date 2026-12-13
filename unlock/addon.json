@@ -1,0 +1,7 @@
+{
+  "title": "Entsperren",
+  "exe": "unlock.exe",
+  "defaults": {"enabled": false, "pin_file": "C:\\ProgramData\\Poltergeist\\unlock.pin", "press_enter": false},
+  "actions": {"unlock": {"auth": "challenge", "rate_limit": 60}},
+  "status": {"locked": {"process": "LogonUI.exe"}}
+}
