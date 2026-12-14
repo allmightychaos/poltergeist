@@ -2,12 +2,16 @@
 
 ## 0.3.1 – 2026-12-14
 
-- Tray: "Poltergeist beenden" statt "Symbol ausblenden" (mit Rückfrage; beendet Aufgabe, Host, Add-ons und Tray, mit Windows startet alles wieder). Läuft der Host nicht, steht dort "Poltergeist starten".
+- Tray: "Poltergeist beenden" statt "Symbol ausblenden" (mit Rückfrage; beendet Aufgabe, Host und Add-ons; das Tray beendet sich nach Erfolg selbst und entfernt sein Symbol, bei einem Fehler bleibt es). Der Text sagt ehrlich: bis der PC neu gestartet oder Poltergeist im Startmenü geöffnet wird (Schnellstart: Herunterfahren ist kein Neustart). Läuft der Host nicht, steht dort "Poltergeist starten"; das Starten wartet auf den Host, versucht es mehrfach und meldet einen Fehler.
+- Die Aufgabe startet zusätzlich bei jeder Anmeldung (Rückfall, falls der Systemstart bei aktivem Schnellstart nicht auslöst; nur eine Instanz).
+- Setup ersetzt die exe atomar (`Poltergeist.exe.neu`, kurze Wiederholungen bei gesperrter Datei); bei einem Fehler bleibt die alte heil. Fehlt `config.json` beim Aktualisieren, gilt die zuerst gelesene Fassung.
+- Host: Fehlt `config.json` bei laufendem Host, wird sie aus der letzten gültigen Fassung wiederhergestellt (gleicher Token und Geheimnis).
+- Setup-Fenster: Ist dieselbe Version schon installiert und läuft, steht dort "Poltergeist 0.3.1 ist schon installiert und läuft." mit "Schließen" und "Neu installieren". Fehlt das Programm, aber nicht Daten oder Add-ons, und fehlt `config.json`, weist es auf den neuen Token und das neue Geheimnis hin.
 - Startmenü-Eintrag "Poltergeist" (Setup legt ihn an, Deinstallieren entfernt ihn). Er startet bei Bedarf auch den Host. Ein zweiter Start bei laufendem Tray meldet "Poltergeist läuft schon, das Symbol ist unten rechts".
 - Setup im Aktualisieren-Modus zeigt die Versionen ("Von Version 0.3.0 auf 0.3.1."). Fehlt die Config, sagt es, dass die Einstellungen fehlen (neuer Token).
 - `poltergeist.log` wird ab 1 MB zu `poltergeist.log.alt` (die vorige `.alt` wird ersetzt).
-- `gw2`: "Anmelden" wird höchstens zweimal geklickt (je 20 s Wartezeit); danach Ende mit `login-failed` (kein gespeichertes Passwort im Launcher), `user-active` (Maus bewegt) oder `closed`. Das Launcher-Fenster wird dabei nicht mehr nach vorn geholt, solange "Anmelden" sichtbar ist. Verständlichere Beschriftungen der Wartezeiten.
-- `unlock`: Ziffern und Enter werden nur getippt, solange der Eingabe-Desktop "Winlogon" ist; wurde zwischendurch von Hand entsperrt, Abbruch.
+- `gw2`: "Anmelden" wird höchstens zweimal geklickt (je 20 s Wartezeit); danach Ende mit `login-failed` (kein gespeichertes Passwort im Launcher), `user-active` (Maus bewegt) oder `closed` (zweimal hintereinander nicht gefunden). `user-active` gilt auch für Tastatureingaben (nicht die des Add-ons selbst oder des Entsperrens davor). Nur echte Launcher-/Spielfenster zählen (`Gw2-64.exe`, ersatzweise Titel genau "Guild Wars 2"); das Fenster wird nur nach vorn geholt, wenn es nicht schon vorn steht, und wiederholt nur, solange niemand am PC ist. Ein gescheiterter Klick endet nicht mehr als `ok` (`click-failed`). Das Launcher-Fenster wird dabei nicht mehr nach vorn geholt, solange "Anmelden" sichtbar ist. Verständlichere Beschriftungen der Wartezeiten.
+- `unlock`: Ziffern und Enter werden nur getippt, solange der Eingabe-Desktop "Winlogon" ist und der Sperrbildschirm (`LogonUI.exe`) läuft (die Windows-Abfrage nutzt denselben Desktop); wurde zwischendurch von Hand entsperrt, Abbruch.
 
 ## 0.3.0 – 2026-12-14
 
