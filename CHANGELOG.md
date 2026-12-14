@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.3.1 – 2026-12-14
+
+- Tray: "Poltergeist beenden" statt "Symbol ausblenden" (mit Rückfrage; beendet Aufgabe, Host, Add-ons und Tray, mit Windows startet alles wieder). Läuft der Host nicht, steht dort "Poltergeist starten".
+- Startmenü-Eintrag "Poltergeist" (Setup legt ihn an, Deinstallieren entfernt ihn). Er startet bei Bedarf auch den Host. Ein zweiter Start bei laufendem Tray meldet "Poltergeist läuft schon, das Symbol ist unten rechts".
+- Setup im Aktualisieren-Modus zeigt die Versionen ("Von Version 0.3.0 auf 0.3.1."). Fehlt die Config, sagt es, dass die Einstellungen fehlen (neuer Token).
+- `poltergeist.log` wird ab 1 MB zu `poltergeist.log.alt` (die vorige `.alt` wird ersetzt).
+- `gw2`: "Anmelden" wird höchstens zweimal geklickt (je 20 s Wartezeit); danach Ende mit `login-failed` (kein gespeichertes Passwort im Launcher), `user-active` (Maus bewegt) oder `closed`. Das Launcher-Fenster wird dabei nicht mehr nach vorn geholt, solange "Anmelden" sichtbar ist. Verständlichere Beschriftungen der Wartezeiten.
+- `unlock`: Ziffern und Enter werden nur getippt, solange der Eingabe-Desktop "Winlogon" ist; wurde zwischendurch von Hand entsperrt, Abbruch.
+
 ## 0.3.0 – 2026-12-14
 
 - Einstellungsfenster (Tray → "Einstellungen…"): HA-Adresse, Add-ons ein/aus und Felder aus `settings` im Manifest; Firewall-Regel folgt der Adresse.
