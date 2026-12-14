@@ -2,13 +2,15 @@
 
 ## 0.4.0 – in Arbeit
 
-- `GET /info` (mit Token) beschreibt den PC für die Home-Assistant-Integration: feste Kennung (`id` in `config.json`), Computername, Version, MAC-Adressen echter Netzwerkkarten und je Add-on Titel, `enabled`, Aktionen, Anzeigen und Auswahlen. Startet keinen Add-on-Prozess.
+- `GET /info` (mit Token) beschreibt den PC für die Home-Assistant-Integration: feste Kennung (Hash der Windows-MachineGuid, nicht in `config.json`; bleibt bei Neuinstallation und neuem Token gleich, bei unlesbarer MachineGuid gilt der Computername), Computername, Version, MAC-Adressen echter Netzwerkkarten und je Add-on Titel, `enabled`, Aktionen, Anzeigen und Auswahlen. Startet keinen Add-on-Prozess.
+- `GET /status` meldet `info`: Kurzprüfsumme (16 Hex) von Add-on-Beschreibung und Version, ohne `enabled` und MACs. Home Assistant holt `/info` nur neu, wenn sie sich ändert. Ein Add-on-Manifest, in dem keine Aktion einen `title` hat (vor 0.4), steht in `/info` ohne Aktionen (keine kaputten Buttons); nach dem Aktualisieren des Add-ons erkennt Home Assistant das von selbst.
 - Manifest: je Aktion optional `title`, `icon`, `hidden`; neu `sensors` und `selects`. Nur diese Felder gehen in `/info`. `unlock`, `power`, `powerplan` und `gw2` haben Titel und mdi-Symbole; `gw2` `diag` ist versteckt.
 - Falsche, fehlende oder abgelaufene Challenge-Antwort: `403 {"error": "bad_response"}` statt `forbidden` (falscher Token bleibt `forbidden`). Die HA-Integration zeigt dafür einen eigenen Hinweis ohne erneute Anmeldung.
-- Tray: "Verbindungscode kopieren" (`PG1.` + base64url von Token, Geheimnis und Port; nicht im Zwischenablageverlauf) mit Hinweis, wohin er gehört. "Token kopieren" und "Geheimnis kopieren" sind im Untermenü "Für YAML".
+- Tray: "Verbindungscode kopieren" (`PG1.` + base64url von Token, Geheimnis und Port; nicht im Zwischenablageverlauf) mit Hinweis, wohin er gehört; scheitert das Kopieren (Zwischenablage belegt, kein Speicher), meldet das Tray einen Fehler, und der Code bleibt nicht in der Zwischenablage. "Token kopieren" und "Geheimnis kopieren" sind im Untermenü "Für YAML".
 - `power`: neue Aktion `lock` (Sperren, in der Benutzersitzung).
 - JSON: ungültiges UTF-8 wird abgelehnt (Config, Manifeste, Anfragen). Eine solche Config gilt als beschädigt und wird nie überschrieben; ein Add-on mit kaputtem Manifest wird übersprungen und einmal im Log gemeldet.
-- HA-Integration (`ha/`) und optionaler Test gegen die echte exe (`ha/tests/test_e2e.py`).
+- HA-Integration (`ha/`, ab Home Assistant 2026.8.0) und optionaler Test gegen die echte exe (`ha/tests/test_e2e.py`). In Home Assistant heißen die Add-ons "Funktionen". Abfrage alle 60 s (PC aus: alle 15 s), nach einer Aktion zusätzlich nach 2, 5, 10, 20 und 30 s. Bei Änderung der Beschreibung lädt der Eintrag einmal neu. Funktionen, die am PC ausgeschaltet sind, sind für Buttons und Auswahl nicht verfügbar; doppelte Namen in Auswahlen bekommen die Kennung angehängt. Eine neue Adresse per DHCP gilt nur, wenn die alte nicht antwortet und die neue dieselbe Kennung meldet. Symbol unter `ha/custom_components/poltergeist/brand/icon.png`.
+- Tests: `test_native.py` löscht den Add-on-Ordner mit Wiederholungen und scheitert klar, wenn er gesperrt bleibt (ein von `--host` gestartetes `fake.exe` überlebte den beendeten Host bis zu 3 s).
 
 ## 0.3.1 – 2026-12-14
 

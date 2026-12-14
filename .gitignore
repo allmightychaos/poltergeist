@@ -15,3 +15,5 @@ __pycache__/
 # aus der lokalen Gw2-Installation extrahiert (Marke von ArenaNet) – nicht einchecken
 icon.png
 gw2.ico
+# Ausnahme: das eigene Symbol der HA-Integration (Geister-Symbol)
+!ha/custom_components/poltergeist/brand/icon.png
