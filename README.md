@@ -31,7 +31,7 @@ Die Dateien stehen unter **Releases** des Repos: `Poltergeist-Setup.exe` und je 
 1. `Poltergeist-Setup.exe` öffnen, die lokale IP-Adresse von Home Assistant eingeben, "Installieren" und die Windows-Abfrage bestätigen.
    Nur diese Adresse darf danach auf den Port 8766.
 2. Tray-Symbol → "Add-on hinzufügen…", die gewünschten Zip-Dateien wählen. Kein Neustart nötig.
-3. Tray-Symbol → "Token kopieren" und "Geheimnis kopieren" und beides in HA ablegen.
+3. Tray-Symbol → "Verbindungscode kopieren" und in der HA-Integration einfügen (für YAML: Untermenü "Für YAML" → Token und Geheimnis).
 4. Nur für `unlock`: Tray-Symbol → "Entsperren: PIN hinterlegen…". Das schaltet das Entsperren auch ein.
 
 Einstellungen (HA-Adresse, Add-ons ein/aus, Werte je Add-on): Tray-Symbol → "Einstellungen…".

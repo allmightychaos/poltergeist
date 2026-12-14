@@ -1,5 +1,15 @@
 # Änderungen
 
+## 0.4.0 – in Arbeit
+
+- `GET /info` (mit Token) beschreibt den PC für die Home-Assistant-Integration: feste Kennung (`id` in `config.json`), Computername, Version, MAC-Adressen echter Netzwerkkarten und je Add-on Titel, `enabled`, Aktionen, Anzeigen und Auswahlen. Startet keinen Add-on-Prozess.
+- Manifest: je Aktion optional `title`, `icon`, `hidden`; neu `sensors` und `selects`. Nur diese Felder gehen in `/info`. `unlock`, `power`, `powerplan` und `gw2` haben Titel und mdi-Symbole; `gw2` `diag` ist versteckt.
+- Falsche, fehlende oder abgelaufene Challenge-Antwort: `403 {"error": "bad_response"}` statt `forbidden` (falscher Token bleibt `forbidden`). Die HA-Integration zeigt dafür einen eigenen Hinweis ohne erneute Anmeldung.
+- Tray: "Verbindungscode kopieren" (`PG1.` + base64url von Token, Geheimnis und Port; nicht im Zwischenablageverlauf) mit Hinweis, wohin er gehört. "Token kopieren" und "Geheimnis kopieren" sind im Untermenü "Für YAML".
+- `power`: neue Aktion `lock` (Sperren, in der Benutzersitzung).
+- JSON: ungültiges UTF-8 wird abgelehnt (Config, Manifeste, Anfragen). Eine solche Config gilt als beschädigt und wird nie überschrieben; ein Add-on mit kaputtem Manifest wird übersprungen und einmal im Log gemeldet.
+- HA-Integration (`ha/`) und optionaler Test gegen die echte exe (`ha/tests/test_e2e.py`).
+
 ## 0.3.1 – 2026-12-14
 
 - Tray: "Poltergeist beenden" statt "Symbol ausblenden" (mit Rückfrage; beendet Aufgabe, Host und Add-ons; das Tray beendet sich nach Erfolg selbst und entfernt sein Symbol, bei einem Fehler bleibt es). Der Text sagt ehrlich: bis der PC neu gestartet oder Poltergeist im Startmenü geöffnet wird (Schnellstart: Herunterfahren ist kein Neustart). Läuft der Host nicht, steht dort "Poltergeist starten"; das Starten wartet auf den Host, versucht es mehrfach und meldet einen Fehler.
