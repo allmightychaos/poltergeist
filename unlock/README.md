@@ -1,9 +1,9 @@
 # unlock – Windows-Sperrbildschirm per HA entsperren (Add-on für Poltergeist)
 
 Tippt die Windows-Hello-**PIN** auf den Sperrbildschirm, wenn Home Assistant es anfordert. Natives C++-Add-on (`unlock.exe`), läuft nur beim
-Aufruf als SYSTEM, auch vor dem Login. Künftiges Repo `poltergeist-unlock`. Standardmäßig **aus**; Einschalten geschieht beim Hinterlegen der PIN.
+Aufruf als SYSTEM, auch vor dem Login. Standardmäßig **aus**; Einschalten geschieht beim Hinterlegen der PIN.
 
-**Status:** Auf dem PC des Nutzers bestätigt (2026-12-13): PIN über das Tray mit Adminrechten hinterlegen und danach mit dem neuen `unlock.exe`
+**Status:** Auf dem Entwicklungs-PC bestätigt (2026-12-13): PIN über das Tray mit Adminrechten hinterlegen und danach mit dem neuen `unlock.exe`
 entsperren. Nicht geprüft: Entsperren aus Kaltstart, aus Standby und bei ausgeschaltetem Monitor, andere Anmeldeoptionen als PIN.
 
 ## Dateien
@@ -15,8 +15,6 @@ entsperren. Nicht geprüft: Entsperren aus Kaltstart, aus Standby und bei ausges
 | `native/pin_dialog.cpp` | `unlock.exe setup`: Fenster zum Hinterlegen der PIN |
 | `build-addon.ps1` | baut `unlock.exe` und packt `unlock.zip` (Visual Studio 2022 mit C++) |
 | `tests/` | Tests für das PIN-Fenster |
-| `POC-RESULTS.md` | Ergebnisse des ursprünglichen Proof of Concept |
-| `TASKS.md` | offene Schritte |
 
 ## Einstellungen (`config.json`, Abschnitt `plugins.unlock`)
 
@@ -50,7 +48,3 @@ Der Host prüft Token, `enabled`, Rate-Limit (höchstens ein Aufruf pro 60 s, je
 - Die PIN steht nie im Repo, im Log, in der Kommandozeile oder im Netz. Die Datei lesen nur SYSTEM und Administratoren.
 - Kill-Switch: `plugins.unlock.enabled = false` in `C:\ProgramData\Poltergeist\config.json` (wirkt sofort) oder die Aufgabe "Poltergeist" deaktivieren.
 - Der SYSTEM-Prozess läuft aus `C:\Program Files\Poltergeist` (nur Administratoren beschreibbar), nicht aus dem Sync-Ordner.
-
-## Proof of Concept
-
-Die Messergebnisse stehen in [`POC-RESULTS.md`](POC-RESULTS.md).
