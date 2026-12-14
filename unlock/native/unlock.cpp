@@ -59,10 +59,11 @@ static std::wstring attach_input_desktop() {
     return name;
 }
 
-// nur_winlogon: Ziffern und Enter nur tippen, solange der Eingabe-Desktop "Winlogon" ist (sonst landet die PIN in einem normalen Fenster)
+// nur_winlogon: Ziffern und Enter nur tippen, solange der Eingabe-Desktop "Winlogon" ist und der Sperrbildschirm läuft (sonst landet die PIN
+// in einem normalen Fenster; die Windows-Abfrage "Benutzerkontensteuerung" nutzt denselben Desktop, aber ohne LogonUI.exe)
 static int send_key(WORD vk, bool nur_winlogon = false) {
     std::wstring d = attach_input_desktop();
-    if (nur_winlogon && _wcsicmp(d.c_str(), L"Winlogon")) return DESKTOP_CHANGED;
+    if (nur_winlogon && (_wcsicmp(d.c_str(), L"Winlogon") || !locked())) return DESKTOP_CHANGED;
     INPUT i = {};
     i.type = INPUT_KEYBOARD;
     i.ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);

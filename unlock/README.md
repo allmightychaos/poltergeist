@@ -40,7 +40,8 @@ Der Host prüft Token, `enabled`, Rate-Limit (höchstens ein Aufruf pro 60 s, je
 1. Ist der PC nicht gesperrt (`LogonUI.exe` läuft nicht) → `200 not_locked`, es wird **nichts** getippt.
 2. Sonst antwortet es `202 started` und startet als SYSTEM einen Helfer (`unlock.exe type`) in der Konsolen-Sitzung auf dem Desktop `winsta0\winlogon`.
 3. Der Helfer liest die PIN selbst aus `pin_file` (nur Ziffern, höchstens 12), sendet die Leertaste, wartet bis zu 5 s, bis der Eingabe-Desktop
-   `Winlogon` ist (sonst: **nichts** tippen), und tippt die Ziffern. **Genau ein Versuch**, keine Wiederholung. Enter nur mit `press_enter`.
+   `Winlogon` ist (sonst: **nichts** tippen), und tippt die Ziffern. Vor jeder Taste prüft er Winlogon **und** `LogonUI.exe` (die Windows-Abfrage der
+   Benutzerkontensteuerung nutzt denselben Desktop, aber nicht `LogonUI.exe`); sonst Abbruch. **Genau ein Versuch**, keine Wiederholung. Enter nur mit `press_enter`.
 4. Das Ergebnis des Helfers (Klartext, nie die PIN) steht im Log des Hosts.
 
 ## Sicherheit
