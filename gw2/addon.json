@@ -7,6 +7,7 @@
     {"key": "login_timeout", "label": "Wartezeit auf den Launcher (Sekunden)", "min": 10, "max": 400},
     {"key": "play_timeout", "label": "Wartezeit auf „Spielen“ nach Login (Sekunden)", "min": 10, "max": 400}
   ],
-  "actions": {"start": {"run_as": "user"}, "diag": {"run_as": "user"}},
-  "status": {"running": {"process": "Gw2-64.exe"}}
+  "actions": {"start": {"run_as": "user", "title": "Spiel starten", "icon": "mdi:gamepad-variant"}, "diag": {"run_as": "user", "hidden": true}},
+  "status": {"running": {"process": "Gw2-64.exe"}},
+  "sensors": {"running": {"title": "Spiel läuft", "icon": "mdi:controller"}}
 }

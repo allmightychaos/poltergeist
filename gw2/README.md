@@ -6,7 +6,7 @@ Der PC muss angemeldet und entsperrt sein (dafür gibt es `unlock`). Auf dem PC 
 
 | Datei | Zweck |
 |---|---|
-| `addon.json` | Manifest: Aktionen `start` und `diag` (beide `run_as: user`), Status `running` (`Gw2-64.exe` läuft), Einstellungen |
+| `addon.json` | Manifest: Aktionen `start` und `diag` (beide `run_as: user`; `diag` ist `hidden` und fehlt als Button in Home Assistant), Titel/Symbole für `/info`, Anzeige `running`, Status `running` (`Gw2-64.exe` läuft), Einstellungen |
 | `run_addon.py` | Einstieg von `gw2.exe` (`start`, `diag`, `check`); Einstellungen kommen als `SET_<NAME>`, Log nach `SET_LOG_FILE` |
 | `poltergeist_gw2/` | Erkennungs- und Klicklogik (Python-Paket, vom Add-on weiter genutzt) |
 | `build-addon.ps1` | baut mit PyInstaller `gw2.exe` samt Bildern aus `images\` und packt `gw2.zip` (Python mit PyInstaller nötig) |
