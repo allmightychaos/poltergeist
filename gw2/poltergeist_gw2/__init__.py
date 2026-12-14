@@ -4,7 +4,7 @@ gw2-Plugin für Poltergeist: startet Gw2-64.exe und klickt im Launcher per Bilde
 Die Aktion `start` läuft als Kindprozess in der Sitzung des angemeldeten Benutzers (nur dort gibt es Bildschirm und
 Maus; der PC muss entsperrt sein). Es wird nur der Launcher bedient, im Spiel selbst wird nichts automatisiert.
 OpenCV/Pillow werden erst im Kindprozess geladen, damit der Host-Prozess klein bleibt.
-Logik aus gw2_autostart.py (Tray-Programm) übernommen, dort 6/6 Durchläufe geprüft.
+Logik aus einem früheren Tray-Programm übernommen, dort 6/6 Durchläufe geprüft.
 """
 import ctypes
 import subprocess
