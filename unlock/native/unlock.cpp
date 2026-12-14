@@ -3,7 +3,7 @@
 //   unlock.exe unlock   gesperrt? -> Antwort an den Kern, dann Helfer starten
 //   unlock.exe setup    Fenster zum Hinterlegen der PIN (pin_dialog.cpp), braucht Adminrechte
 //   unlock.exe type     Helfer auf dem Desktop winsta0\winlogon: liest die PIN selbst, genau EIN Versuch
-// Mechanik aus dem PoC (POC-RESULTS.md). Die PIN steht nie im Log, in der Ausgabe oder in der Kommandozeile.
+// Mechanik in einem Proof of Concept auf Windows 11 erprobt. Die PIN steht nie im Log, in der Ausgabe oder in der Kommandozeile.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <dpapi.h>
@@ -87,7 +87,7 @@ static int type_pin() {
 
     if (!result && attach_input_desktop().empty()) result = NO_DESKTOP;
     if (!result) {
-        send_key(VK_SPACE);   // wird mit Fehler 5 abgewiesen, das PIN-Feld kommt trotzdem (POC-RESULTS.md)
+        send_key(VK_SPACE);   // wird mit Fehler 5 abgewiesen, das PIN-Feld kommt trotzdem (gemessen auf Windows 11)
         ULONGLONG until = GetTickCount64() + 5000;
         std::wstring d = attach_input_desktop();
         while (_wcsicmp(d.c_str(), L"Winlogon") && GetTickCount64() < until) { Sleep(200); d = attach_input_desktop(); }
