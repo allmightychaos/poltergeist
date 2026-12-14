@@ -1,8 +1,9 @@
 {
   "title": "Energieplan",
+  "title_en": "Power plan",
   "exe": "powerplan.exe",
   "defaults": {"enabled": true},
-  "actions": {"set": {"title": "Energieplan setzen"}},
-  "selects": [{"title": "Energieplan", "icon": "mdi:speedometer", "action": "set", "arg": "plan", "options": "plans", "value": "active"}],
+  "actions": {"set": {"title": "Energieplan setzen", "title_en": "Set power plan"}},
+  "selects": [{"title": "Energieplan", "title_en": "Power plan", "icon": "mdi:speedometer", "action": "set", "arg": "plan", "options": "plans", "value": "active"}],
   "status_command": true
 }
