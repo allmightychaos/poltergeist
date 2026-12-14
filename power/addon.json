@@ -1,5 +1,6 @@
 {
   "title": "Herunterfahren und Energiesparmodus",
+  "title_en": "Shut down and sleep",
   "exe": "power.exe",
   "defaults": {"enabled": true, "force": false, "sleep_delay": 2},
   "settings": [
@@ -7,9 +8,9 @@
     {"key": "sleep_delay", "label": "Wartezeit vor dem Energiesparmodus (Sekunden)", "min": 0, "max": 60}
   ],
   "actions": {
-    "shutdown": {"title": "Herunterfahren", "icon": "mdi:power"},
-    "sleep": {"title": "Energiesparmodus", "icon": "mdi:power-sleep"},
-    "logoff": {"run_as": "user", "title": "Abmelden", "icon": "mdi:logout"},
-    "lock": {"run_as": "user", "title": "Sperren", "icon": "mdi:lock"}
+    "shutdown": {"title": "Herunterfahren", "title_en": "Shut down", "icon": "mdi:power"},
+    "sleep": {"title": "Energiesparmodus", "title_en": "Sleep", "icon": "mdi:power-sleep"},
+    "logoff": {"run_as": "user", "title": "Abmelden", "title_en": "Log off", "icon": "mdi:logout"},
+    "lock": {"run_as": "user", "title": "Sperren", "title_en": "Lock", "icon": "mdi:lock"}
   }
 }
