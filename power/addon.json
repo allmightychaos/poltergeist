@@ -2,5 +2,9 @@
   "title": "Herunterfahren und Energiesparmodus",
   "exe": "power.exe",
   "defaults": {"enabled": true, "force": false, "sleep_delay": 2},
+  "settings": [
+    {"key": "force", "label": "Beim Herunterfahren und Abmelden offene Programme hart beenden"},
+    {"key": "sleep_delay", "label": "Wartezeit vor dem Energiesparmodus (Sekunden)", "min": 0, "max": 60}
+  ],
   "actions": {"shutdown": {}, "sleep": {}, "logoff": {"run_as": "user"}}
 }
