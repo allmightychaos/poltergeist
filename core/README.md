@@ -29,6 +29,12 @@ HA ──HTTP/LAN──► Poltergeist.exe --host   (SYSTEM, Aufgabe "beim Syste
 3. Tray-Symbol → "Token kopieren" und "Geheimnis kopieren" für HA.
 4. Nur für `unlock`: Tray-Symbol → "Entsperren: PIN hinterlegen…". Das schaltet das Entsperren auch ein.
 
+**Beenden und Starten:** Tray-Symbol → "Poltergeist beenden" (Rückfrage, Windows-Abfrage) hält Aufgabe, Host, Add-ons und Tray an; bis zum nächsten
+Windows-Start erreicht Home Assistant den PC nicht. Läuft der Host nicht, heißt der Eintrag "Poltergeist starten". Der Startmenü-Eintrag "Poltergeist" ruft
+die exe mit `--open` auf: wie ein normaler Tray-Start, startet aber zusätzlich den Host, falls er nicht läuft (Windows-Abfrage; abgelehnt: nur das Tray läuft).
+Der Autostart bei der Anmeldung nutzt kein Argument, dort erscheint nie eine Abfrage. Ein zweiter Start bei laufendem Tray zeigt dort "Poltergeist läuft schon…".
+`poltergeist.log` wird ab 1 MB zu `poltergeist.log.alt`.
+
 Aktualisieren: neues Setup öffnen. Es merkt sich die HA-Adresse aus der Config und fragt nur danach, wenn sie fehlt. Ist die Config beschädigt, bricht
 das Setup vor jeder Änderung ab; ein späterer Fehler startet den bisherigen Host wieder. Deinstallieren: Windows-Einstellungen → Apps.
 

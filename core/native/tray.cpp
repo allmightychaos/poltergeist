@@ -7,7 +7,7 @@
 #include <set>
 #include <thread>
 
-enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_TOKEN, ID_SECRET, ID_SETTINGS, ID_EXIT, ID_SETUP = 100 };
+enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, WM_RUNNING, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_TOKEN, ID_SECRET, ID_SETTINGS, ID_EXIT, ID_START, ID_SETUP = 100 };
 static UINT g_taskbar_created;
 static NOTIFYICONDATAW g_icon = { sizeof g_icon };
 
@@ -70,7 +70,8 @@ static std::wstring setup_label(const Json& manifest) {
 
 static void show_menu(HWND w) {
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_GRAYED, ID_STATE, host_running() ? APP_NAME L" läuft" : APP_NAME L" läuft nicht");
+    bool running = host_running();
+    AppendMenuW(m, MF_GRAYED, ID_STATE, running ? APP_NAME L" läuft" : APP_NAME L" läuft nicht");
     auto addons = scan_addons();
     if (addons.empty()) AppendMenuW(m, MF_GRAYED, ID_STATE, L"Keine Add-ons installiert");
     for (size_t i = 0; i < addons.size(); i++) {
@@ -86,7 +87,7 @@ static void show_menu(HWND w) {
     AppendMenuW(m, 0, ID_SECRET, L"Geheimnis kopieren");
     AppendMenuW(m, 0, ID_SETTINGS, L"Einstellungen…");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, 0, ID_EXIT, L"Symbol ausblenden");
+    AppendMenuW(m, 0, running ? ID_EXIT : ID_START, running ? L"" APP_NAME L" beenden" : L"" APP_NAME L" starten");
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(w);   // sonst schließt das Menü nicht beim Klick daneben
@@ -98,7 +99,11 @@ static void show_menu(HWND w) {
     case ID_TOKEN: elevated(w, exe_path().c_str(), L"--copy token"); break;
     case ID_SECRET: elevated(w, exe_path().c_str(), L"--copy secret"); break;
     case ID_SETTINGS: elevated(w, exe_path().c_str(), data_dir_custom() ? L"--settings --data \"" + data_dir() + L"\"" : L"--settings"); break;
-    case ID_EXIT: DestroyWindow(w); break;
+    case ID_EXIT:
+        if (MessageBoxW(w, APP_NAME L" beenden?\n\nHome Assistant erreicht diesen PC dann nicht mehr, bis Windows oder " APP_NAME L" das nächste Mal gestartet wird.",
+                        APP_NAME, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) elevated(w, exe_path().c_str(), L"--stop");   // beendet auch dieses Symbol
+        break;
+    case ID_START: elevated(w, exe_path().c_str(), L"--start"); break;
     default: if (id >= ID_SETUP) start_setup(w, addons[id - ID_SETUP]);
     }
 }
@@ -108,6 +113,9 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_TRAY:
         if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) show_menu(w);
+        return 0;
+    case WM_RUNNING:   // ein zweiter Start (z. B. aus dem Startmenü) meldet sich
+        notify(APP_NAME, L"Poltergeist läuft schon, das Symbol ist unten rechts", NIIF_INFO);
         return 0;
     case WM_SETUP_DONE: {   // 0 = eingerichtet, 1 = abgebrochen, sonst Fehler
         auto title = (std::wstring*)lp;
@@ -183,10 +191,26 @@ static void CALLBACK settled(HWND w, UINT, UINT_PTR id, DWORD) {   // kurz nach 
     check_addons(false);
 }
 
-int run_tray(bool dev) {
-    CreateMutexW(nullptr, FALSE, L"Local\\" APP_NAME L".Tray");
-    if (GetLastError() == ERROR_ALREADY_EXISTS && !dev) return 0;
+// Aus dem Startmenü ("--open"): läuft der Host nicht (z. B. nach "Poltergeist beenden"), wird er gestartet (Windows-Abfrage).
+// Mit --data (Test) nie: dort steht nur die Absicht im tray.log.
+static void open_starts_host(bool dev) {
+    if (host_running()) return;
+    if (dev) log("--open: Host läuft nicht -> startet --start (erhöht)");
+    else elevated(nullptr, exe_path().c_str(), L"--start");
+}
+
+int run_tray(bool dev, bool open) {
+    std::wstring tag = dev ? L"." + std::to_wstring(data_tag()) : L"";   // Entwicklung: je Datenordner ein Tray, das echte bleibt unberührt
     if (dev) log_to(data_dir() + L"\\tray.log");
+    CreateMutexW(nullptr, FALSE, (L"Local\\" APP_NAME L".Tray" + tag).c_str());
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {   // läuft schon: dort Bescheid geben, statt wortlos zu enden
+        for (int i = 0; i < 20; i++) {
+            if (HWND other = FindWindowW(APP_NAME L".Tray", (APP_NAME + tag).c_str())) { PostMessageW(other, WM_RUNNING, 0, 0); break; }
+            Sleep(100);
+        }
+        if (open) open_starts_host(dev);
+        return 0;
+    }
     HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSW c = {};
     c.lpfnWndProc = proc;
@@ -194,7 +218,7 @@ int run_tray(bool dev) {
     c.lpszClassName = APP_NAME L".Tray";
     RegisterClassW(&c);
     g_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
-    HWND w = CreateWindowW(c.lpszClassName, APP_NAME, 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+    HWND w = CreateWindowW(c.lpszClassName, (APP_NAME + tag).c_str(), 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
     g_icon.hWnd = w;
     g_icon.uID = 1;
     g_icon.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
@@ -206,6 +230,7 @@ int run_tray(bool dev) {
     HANDLE watch = FindFirstChangeNotificationW(addons_dir().c_str(), FALSE, FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_FILE_NAME);
     DWORD handles = watch != INVALID_HANDLE_VALUE;
     check_addons(true);
+    if (open) open_starts_host(dev);
     for (;;) {
         DWORD r = MsgWaitForMultipleObjectsEx(handles, &watch, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (handles && r == WAIT_OBJECT_0) {

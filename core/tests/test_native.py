@@ -39,6 +39,15 @@ def build_fake():
     return out / "fake.exe"
 
 
+def host_mutex():   # läuft ein Host (der Test-Host oder ein echter)? Dieselbe Prüfung wie im Tray
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenMutexW.restype = wintypes.HANDLE
+    h = k.OpenMutexW(0x100000, False, "Global\\Poltergeist.Host")
+    if h:
+        k.CloseHandle(h)
+    return bool(h) or ctypes.get_last_error() == 5
+
+
 @unittest.skipUnless(EXE.exists(), "Poltergeist.exe nicht gebaut")
 class Native(unittest.TestCase):
     @classmethod
@@ -316,6 +325,58 @@ class Native(unittest.TestCase):
         self.assertIn("   Sperre: Ändern…", menu_texts())
         pin.unlink()
         self.assertIn("   Sperre: Hinterlegen…", menu_texts())
+
+        texts = menu_texts()   # der Test-Host läuft
+        self.assertNotIn("Symbol ausblenden", texts)
+        self.assertTrue({"Poltergeist läuft", "Poltergeist beenden"} <= set(texts) and "Poltergeist starten" not in texts, texts)
+        self.stop()
+        if not self.wait_for(lambda: not host_mutex()):
+            self.skipTest("ein anderer Host läuft auf diesem PC")
+        texts = menu_texts()
+        self.assertTrue({"Poltergeist läuft nicht", "Poltergeist starten"} <= set(texts) and "Poltergeist beenden" not in texts, texts)
+
+    def tray_log(self):
+        f = self.data / "tray.log"
+        return f.read_text(encoding="utf-8") if f.exists() else ""
+
+    def test_zweiter_start_meldet_sich_beim_laufenden_tray(self):
+        tray = subprocess.Popen([str(EXE), "--tray", "--data", str(self.data)])
+        self.addCleanup(tray.wait)
+        self.addCleanup(tray.kill)
+        time.sleep(2)
+        self.assertEqual(subprocess.run([str(EXE), "--tray", "--data", str(self.data)], timeout=10).returncode, 0)   # endet sofort
+        self.assertTrue(self.wait_for(lambda: "Poltergeist läuft schon, das Symbol ist unten rechts" in self.tray_log()), self.tray_log())
+        self.assertIsNone(tray.poll())   # das erste läuft weiter
+
+    def test_open_startet_den_host_nur_wenn_er_fehlt(self):
+        intent = lambda: self.tray_log().count("--open: Host läuft nicht -> startet --start")
+        run = lambda: subprocess.Popen([str(EXE), "--open", "--data", str(self.data)])
+        tray = run()
+        self.addCleanup(tray.wait)
+        self.addCleanup(tray.kill)
+        time.sleep(2)
+        self.assertEqual(intent(), 0)   # Host läuft
+        self.stop()
+        if not self.wait_for(lambda: not host_mutex()):
+            self.skipTest("ein anderer Host läuft auf diesem PC")
+        self.assertEqual(subprocess.run([str(EXE), "--open", "--data", str(self.data)], timeout=10).returncode, 0)   # Tray läuft schon
+        self.assertTrue(self.wait_for(lambda: intent() == 1), self.tray_log())
+        tray.kill()
+        tray.wait()
+        tray2 = run()
+        self.addCleanup(tray2.wait)
+        self.addCleanup(tray2.kill)
+        self.assertTrue(self.wait_for(lambda: intent() == 2), self.tray_log())
+
+    def test_log_wird_ueber_1_mb_zur_alt_datei(self):
+        self.stop()
+        log, alt = self.data / "poltergeist.log", self.data / "poltergeist.log.alt"
+        log.write_bytes(b"x" * (1 << 20 | 1))
+        alt.write_text("sehr alt")
+        self.start()
+        self.assertTrue(self.wait_for(lambda: alt.exists() and alt.stat().st_size > 1 << 20), "keine .alt-Datei")
+        self.assertLess(log.stat().st_size, 5000)
+        self.assertIn("Start. Port", self.log())
 
     def test_einrichten_schaltet_nur_bei_erfolg_ein(self):
         run = lambda name: subprocess.run([str(EXE), "--setup", name, "--data", str(self.data)], timeout=10).returncode

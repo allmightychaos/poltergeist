@@ -18,6 +18,7 @@ std::wstring exe_path();
 std::wstring exe_dir();
 std::wstring data_dir();                          // C:\ProgramData\Poltergeist, beim Testen per --data
 void set_data_dir(const std::wstring& dir);
+UINT_PTR data_tag();                               // je Datenordner ein Wert (Einzelstart von Fenster und Tray, auch mit --data)
 bool data_dir_custom();                           // wurde --data angegeben (Entwicklung/Test)?
 bool read_file(const std::wstring& path, std::string& out);
 bool write_file(const std::wstring& path, const std::string& text);   // erst Nebendatei, dann ersetzen
@@ -44,7 +45,7 @@ bool unpack_zip(const std::wstring& zip, const std::wstring& target);
 int run_host();
 bool read_config(const std::vector<Addon>& addons, Json& out, bool locked = false);   // config.json lesen, Standardwerte ergänzen (und speichern, wenn die Sperre frei ist; locked: Aufrufer hält sie); false = kaputt
 int setup_addon(const std::string& name);
-int run_tray(bool dev);
+int run_tray(bool dev, bool open = false);   // open: aus dem Startmenü, startet bei Bedarf auch den Host
 bool host_running();
 std::wstring install_dir();
 int run_setup_window();
@@ -53,5 +54,8 @@ bool valid_ip(const std::wstring& s);
 bool set_firewall(const std::wstring& port, const std::wstring& ip);   // Regel nur für diese Adresse; bei Fehler bleibt die alte
 int install(std::wstring ha_ip);                  // "-": Adresse aus der Config
 int uninstall();
+int stop_app();                                   // --stop (Adminrechte): Aufgabe, Host, Add-ons und Tray beenden
+int test_version_line(const std::wstring& v);     // --test-version-line A.B.C --data ORDNER (nur Test)
+int start_app();                                  // --start (Adminrechte): Aufgabe starten
 int add_addons_dialog();
 int copy_secret(const std::string& key);

@@ -587,6 +587,37 @@ class Settings(unittest.TestCase):
         p, w = self.launch()
         self.assertTrue(any("Keine Add-ons" in text(h) for h in self.statics(w)))
 
+    def test_versionszeile_im_aktualisieren_fenster(self):
+        def line(v):
+            subprocess.run([str(EXE), "--test-version-line", v, "--data", str(self.data)], timeout=10, check=True)
+            return (self.data / "version-line.txt").read_text(encoding="utf-8")
+        self.assertEqual(line("0.3.0"), "Von Version 0.3.0 auf 0.3.1.\n")
+        self.assertEqual(line("0.2.9"), "Von Version 0.2.9 auf 0.3.1.\n")
+        self.assertEqual(line("0.3.1"), "Version 0.3.1 wird neu installiert.\n")
+        self.assertEqual(line("0.4.0"), "Installiert ist die neuere Version 0.4.0. Mit „Aktualisieren“ wird sie durch 0.3.1 ersetzt.\n")
+        self.assertEqual(line("1.0.0")[:30], "Installiert ist die neuere Ver")
+        self.assertNotEqual(subprocess.run([str(EXE), "--test-version-line", "x", "--data", str(self.data)], timeout=10).returncode, 0)
+
+    def test_setup_fenster_mit_der_echten_exe(self):
+        # ohne Argument aus dem Build-Ordner: Installationsfenster; ist hier schon etwas installiert, das Aktualisieren-Fenster mit Versionszeile
+        si = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)
+        p = subprocess.Popen([str(EXE)], startupinfo=si)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        w = None
+        for _ in range(100):
+            w = next((w for w, c in top_windows(p.pid) if c == "Poltergeist.Setup" and u.IsWindowVisible(w)), None)
+            if w:
+                break
+            time.sleep(0.1)
+        self.assertTrue(w, "kein Setup-Fenster")
+        texts = [text(h) for h in self.statics(w)]
+        if "Poltergeist aktualisieren" in texts:
+            self.assertTrue(any(t.startswith(("Von Version ", "Version ", "Installiert ist die neuere")) for t in texts), texts)
+        else:
+            self.assertIn("Poltergeist installieren", texts)
+            self.assertFalse(any("Version" in t for t in texts), texts)
+
     def statics(self, w):   # Beschriftungen haben keine ID: alle Unterfenster durchgehen
         found = []
 

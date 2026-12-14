@@ -13,7 +13,7 @@ $bat = Join-Path $obj "build.bat"
 @echo off
 call "$vs\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul
 rc /nologo /fo "$obj\app.res" "$PSScriptRoot\native\app.rc"
-cl /nologo /utf-8 /std:c++17 /EHsc /W4 /O1 /GL /MT /guard:cf /DUNICODE /D_UNICODE /Fo"$obj\\" /Fe"$Out\Poltergeist.exe" $src "$obj\app.res" /link /LTCG /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /guard:cf /DEPENDENTLOADFLAG:0x800 /DELAYLOAD:comdlg32.dll /DELAYLOAD:comctl32.dll /DELAYLOAD:httpapi.dll /DELAYLOAD:bcrypt.dll /DELAYLOAD:wtsapi32.dll /DELAYLOAD:userenv.dll user32.lib gdi32.lib comctl32.lib shell32.lib advapi32.lib comdlg32.lib httpapi.lib bcrypt.lib ws2_32.lib wtsapi32.lib userenv.lib delayimp.lib
+cl /nologo /utf-8 /std:c++17 /EHsc /W4 /O1 /GL /MT /guard:cf /DUNICODE /D_UNICODE /Fo"$obj\\" /Fe"$Out\Poltergeist.exe" $src "$obj\app.res" /link /LTCG /SUBSYSTEM:WINDOWS /MANIFEST:EMBED /guard:cf /DEPENDENTLOADFLAG:0x800 /DELAYLOAD:comdlg32.dll /DELAYLOAD:comctl32.dll /DELAYLOAD:httpapi.dll /DELAYLOAD:bcrypt.dll /DELAYLOAD:wtsapi32.dll /DELAYLOAD:userenv.dll /DELAYLOAD:version.dll user32.lib gdi32.lib comctl32.lib shell32.lib advapi32.lib comdlg32.lib httpapi.lib bcrypt.lib ws2_32.lib wtsapi32.lib userenv.lib version.lib ole32.lib uuid.lib delayimp.lib
 "@ | Set-Content $bat -Encoding Default
 cmd /c "`"$bat`""
 if ($LASTEXITCODE) { throw "Build fehlgeschlagen" }

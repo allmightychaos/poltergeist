@@ -4,6 +4,7 @@
 
 static std::wstring g_data, g_log;
 static std::mutex g_log_lock;
+static const DWORD LOG_MAX = 1 << 20;
 
 std::wstring widen(const std::string& s) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
@@ -86,6 +87,9 @@ void log(const std::string& msg) {
     for (char& c : line) if (c == '\n' || c == '\r') c = ' ';   // keine untergeschobenen Log-Zeilen
     line += "\r\n";
     std::lock_guard<std::mutex> l(g_log_lock);
+    WIN32_FILE_ATTRIBUTE_DATA a;   // über 1 MB: das alte Log wird zu .alt (ersetzt das vorige), das neue beginnt leer
+    if (GetFileAttributesExW(g_log.c_str(), GetFileExInfoStandard, &a) && (a.nFileSizeHigh || a.nFileSizeLow > LOG_MAX))
+        MoveFileExW(g_log.c_str(), (g_log + L".alt").c_str(), MOVEFILE_REPLACE_EXISTING);
     HANDLE h = CreateFileW(g_log.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return;
     DWORD n;
@@ -97,6 +101,12 @@ static bool simple_name(const std::string& s) {
     if (s.empty() || s.size() > 32) return false;
     for (char c : s) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
     return true;
+}
+
+UINT_PTR data_tag() {   // je Datenordner ein eigenes Fenster: mit --data stört es das echte nicht
+    unsigned long long h = 1469598103934665603ULL;
+    for (wchar_t c : data_dir()) h = (h ^ (unsigned long long)towlower(c)) * 1099511628211ULL;
+    return (UINT_PTR)h;
 }
 
 std::vector<Addon> scan_addons() {

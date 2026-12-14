@@ -8,6 +8,7 @@
 #include <sddl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <winver.h>
 #include <tlhelp32.h>
 #include <filesystem>
 namespace fs = std::filesystem;
@@ -61,6 +62,33 @@ static void stop_running() {
         CloseHandle(p);
     }
     CloseHandle(s);
+}
+
+// Eintrag "Poltergeist" im Startmenü (für alle Benutzer)
+static std::wstring shortcut_path() {
+    PWSTR p = nullptr;
+    std::wstring s;
+    if (SHGetKnownFolderPath(FOLDERID_CommonPrograms, 0, nullptr, &p) == S_OK) s = std::wstring(p) + L"\\" APP_NAME L".lnk";
+    CoTaskMemFree(p);
+    return s;
+}
+
+// Ein Fehler hier lässt die Installation nicht scheitern: der Eintrag ist nur bequem
+static void create_shortcut(const std::wstring& exe, const std::wstring& dir) {
+    std::wstring lnk = shortcut_path();
+    HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IShellLinkW* l = nullptr;
+    if (!lnk.empty() && SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&l)))) {
+        l->SetPath(exe.c_str());
+        l->SetWorkingDirectory(dir.c_str());
+        l->SetArguments(L"--open");   // der Eintrag im Startmenü startet auch den Host, falls er nicht läuft
+        l->SetDescription(APP_NAME);
+        l->SetIconLocation(exe.c_str(), 0);
+        IPersistFile* f = nullptr;
+        if (SUCCEEDED(l->QueryInterface(IID_PPV_ARGS(&f)))) { f->Save(lnk.c_str(), TRUE); f->Release(); }
+        l->Release();
+    }
+    if (SUCCEEDED(init)) CoUninitialize();
 }
 
 // Rechte ohne Vererbung von oben setzen, Besitzer wird die Gruppe Administratoren
@@ -172,6 +200,8 @@ int install(std::wstring ha_ip) {
     DWORD one = 1;
     for (auto n : { L"NoModify", L"NoRepair" }) RegSetKeyValueW(HKEY_LOCAL_MACHINE, UNINSTALL_KEY, n, REG_DWORD, &one, sizeof one);
 
+    create_shortcut(exe, dir);
+
     if (run_hidden(system_tool(L"schtasks.exe") + L"/Run /TN " APP_NAME)) return fail(L"Programm starten");
     for (int i = 0; i < 50 && !host_running(); i++) Sleep(200);
     return host_running() ? 0 : fail(L"Programm starten (Details in C:\\ProgramData\\Poltergeist\\poltergeist.log)");
@@ -190,6 +220,8 @@ int uninstall() {
     run_hidden(system_tool(L"netsh.exe") + L"advfirewall firewall delete rule name=" APP_NAME);
     RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, RUN_KEY, APP_NAME);
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, UNINSTALL_KEY);
+    std::wstring lnk = shortcut_path();
+    if (!lnk.empty()) DeleteFileW(lnk.c_str());
     // Eine laufende exe lässt sich nicht löschen, aber verschieben. Der neue Name verhindert, dass der Neustart
     // eine inzwischen neu installierte Fassung löscht.
     wchar_t win[MAX_PATH];
@@ -204,7 +236,50 @@ int uninstall() {
     return 0;
 }
 
+// Aus dem Tray ("Poltergeist beenden" / "starten"), mit Adminrechten. Beenden hält Aufgabe, Host, Add-ons und Tray an;
+// mit Windows startet alles wieder.
+int stop_app() {
+    stop_running();
+    return 0;
+}
+
+int start_app() {
+    return run_hidden(system_tool(L"schtasks.exe") + L"/Run /TN " APP_NAME) ? 1 : 0;
+}
+
 // ---------------------------------------------------------------- Fenster
+// Dateiversion der installierten exe (4 Teile); false, wenn sie sich nicht lesen lässt
+static bool installed_version(const std::wstring& exe, int (&v)[4]) {
+    DWORD ignored, n = GetFileVersionInfoSizeW(exe.c_str(), &ignored);
+    std::vector<char> buf(n);
+    VS_FIXEDFILEINFO* f = nullptr;
+    UINT len = 0;
+    if (!n || !GetFileVersionInfoW(exe.c_str(), 0, n, buf.data()) || !VerQueryValueW(buf.data(), L"\\", (void**)&f, &len) || len < sizeof *f) return false;
+    v[0] = HIWORD(f->dwFileVersionMS); v[1] = LOWORD(f->dwFileVersionMS); v[2] = HIWORD(f->dwFileVersionLS); v[3] = LOWORD(f->dwFileVersionLS);
+    return true;
+}
+
+static std::wstring version_text(const int (&v)[4]) {
+    return std::to_wstring(v[0]) + L"." + std::to_wstring(v[1]) + L"." + std::to_wstring(v[2]);
+}
+
+// Erste Zeile im Aktualisieren-Fenster (mit Zeilenumbruch)
+static std::wstring version_line(const int (&old)[4]) {
+    int now[4] = { APP_VERSION_NUM };
+    int c = 0;
+    for (int i = 0; i < 4 && !c; i++) c = old[i] < now[i] ? -1 : old[i] > now[i] ? 1 : 0;
+    if (c < 0) return L"Von Version " + version_text(old) + L" auf " + version_text(now) + L".\n";
+    if (!c) return L"Version " + version_text(now) + L" wird neu installiert.\n";
+    return L"Installiert ist die neuere Version " + version_text(old) + L". Mit „Aktualisieren“ wird sie durch " + version_text(now) + L" ersetzt.\n";
+}
+
+// Nur zum Testen (nur mit --data): schreibt die Versionszeile für "A.B.C" als installierte Version nach version-line.txt im Datenordner
+int test_version_line(const std::wstring& v) {
+    int old[4] = {};
+    if (swscanf_s(v.c_str(), L"%d.%d.%d", &old[0], &old[1], &old[2]) != 3) return 1;
+    return write_file(data_dir() + L"\\version-line.txt", narrow(version_line(old))) ? 0 : 1;
+}
+
 static HFONT g_font, g_big;
 static HWND g_title, g_text, g_label, g_ip, g_ok, g_cancel;
 static bool g_done = false, g_need_ip = true;   // g_need_ip: false beim Aktualisieren, die Adresse steht schon in der Config
@@ -252,7 +327,12 @@ static void start_install(HWND w) {
     EnableWindow(g_ok, TRUE);
     if (code == EXIT_NO_IP) {   // beim Aktualisieren: in der Config fehlt die Adresse
         g_need_ip = true;
-        SetWindowTextW(g_text, L"Die gespeicherte Adresse von Home Assistant fehlt oder ist ungültig. Bitte trage sie ein und wähle noch einmal „Aktualisieren“.");
+        DWORD e = GetFileAttributesW((data_dir() + L"\\config.json").c_str()) == INVALID_FILE_ATTRIBUTES ? GetLastError() : 0;   // "Zugriff verweigert" heißt: sie ist da
+        SetWindowTextW(g_text, e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND
+            ? L"Die Einstellungen (config.json) fehlen. Es wird ein neuer Token erzeugt, den du in Home Assistant neu eintragen musst. Bitte trage die Adresse von Home Assistant ein und wähle noch einmal „Aktualisieren“."
+            : L"Die gespeicherte Adresse von Home Assistant fehlt oder ist ungültig. Bitte trage sie ein und wähle noch einmal „Aktualisieren“.");
+        SetWindowPos(g_label, nullptr, px(24), px(150), 0, 0, SWP_NOSIZE | SWP_NOZORDER);   // unter den längeren Text
+        SetWindowPos(g_ip, nullptr, px(24), px(174), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         for (HWND h : { g_label, g_ip }) ShowWindow(h, SW_SHOW);
         layout(w, 214);
         SetFocus(g_ip);
@@ -314,20 +394,22 @@ int run_setup_window() {
     RegisterClassW(&c);
     bool update = GetFileAttributesW((install_dir() + L"\\" APP_NAME L".exe").c_str()) != INVALID_FILE_ATTRIBUTES;
     g_need_ip = !update;
-    RECT r = { 0, 0, px(468), px(update ? 176 : 268) };
+    RECT r = { 0, 0, px(468), px(update ? 198 : 268) };
     AdjustWindowRectExForDpi(&r, STYLE, FALSE, 0, g_dpi);
     int cx = r.right - r.left, cy = r.bottom - r.top;
     HWND w = CreateWindowW(c.lpszClassName, APP_NAME L" einrichten", STYLE, (GetSystemMetrics(SM_CXSCREEN) - cx) / 2,
                            (GetSystemMetrics(SM_CYSCREEN) - cy) / 2, cx, cy, nullptr, nullptr, c.hInstance, nullptr);
     g_title = add(w, L"STATIC", update ? APP_NAME L" aktualisieren" : APP_NAME L" installieren", 0, 24, 20, 420, 32, 0, g_big);
-    g_text = add(w, L"STATIC", update ? L"Die Adresse von Home Assistant, deine Einstellungen und Add-ons bleiben erhalten."
+    int old[4];
+    std::wstring line = update && installed_version(install_dir() + L"\\" APP_NAME L".exe", old) ? version_line(old) : L"";
+    g_text = add(w, L"STATIC", update ? (line + L"Die Adresse von Home Assistant, deine Einstellungen und Add-ons bleiben erhalten.").c_str()
                                       : L"Home Assistant kann danach Befehle an diesen PC schicken. Was der PC kann, bestimmst du mit Add-ons.",
-                 SS_NOPREFIX, 24, 60, 420, 44, 0, g_font);
+                 SS_NOPREFIX, 24, 60, 420, update ? 80 : 44, 0, g_font);
     g_label = add(w, L"STATIC", IP_LABEL, 0, 24, 118, 420, 22, 0, g_font);
     g_ip = add(w, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 24, 142, 200, 28, 100, g_font);
     SendMessageW(g_ip, EM_SETCUEBANNER, TRUE, (LPARAM)IP_CUE);   // bleibt sichtbar, bis getippt wird
-    g_ok = add(w, L"BUTTON", update ? L"Aktualisieren" : L"Installieren", WS_TABSTOP | BS_DEFPUSHBUTTON, 204, update ? 122 : 214, 120, 32, IDOK, g_font);
-    g_cancel = add(w, L"BUTTON", L"Abbrechen", WS_TABSTOP, 332, update ? 122 : 214, 112, 32, IDCANCEL, g_font);
+    g_ok = add(w, L"BUTTON", update ? L"Aktualisieren" : L"Installieren", WS_TABSTOP | BS_DEFPUSHBUTTON, 204, update ? 144 : 214, 120, 32, IDOK, g_font);
+    g_cancel = add(w, L"BUTTON", L"Abbrechen", WS_TABSTOP, 332, update ? 144 : 214, 112, 32, IDCANCEL, g_font);
     SendMessageW(g_ok, BCM_SETSHIELD, 0, TRUE);
     if (update) for (HWND h : { g_label, g_ip }) ShowWindow(h, SW_HIDE);
     ShowWindow(w, SW_SHOWNORMAL);

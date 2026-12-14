@@ -1,8 +1,11 @@
 // Eine exe, mehrere Rollen:
 //   (ohne)                  im Programmordner: Tray-Symbol; überall sonst: Installationsfenster
 //   --tray [--data ORDNER]  Tray-Symbol (Entwicklung, schreibt tray.log)
+//   --open [--data ORDNER]  Startmenü-Eintrag: wie ohne Argument (Tray), startet zusätzlich den Host, falls er nicht läuft (Windows-Abfrage);
+//                           mit --data nur wie --tray und ohne Abfrage (Absicht im tray.log)
 //   --install IP, --uninstall   (Adminrechte)
 //   --host [--data ORDNER]  HTTP-Server und Add-ons, läuft als SYSTEM (Aufgabe "beim Systemstart")
+//   --stop, --start         Aufgabe samt Host beenden bzw. starten (Adminrechte, aus dem Tray)
 //   --add                   Dateiauswahl, kopiert Add-ons in den Add-on-Ordner (Adminrechte)
 //   --settings [--data ORDNER]  Einstellungsfenster (Adminrechte)
 //   --setup ADD-ON          Add-on einrichten und einschalten (Adminrechte)
@@ -20,8 +23,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     for (size_t i = 0; i + 1 < a.size(); i++) if (a[i] == L"--data") set_data_dir(a[i + 1]);
     if (a.empty()) return _wcsicmp(exe_dir().c_str(), install_dir().c_str()) ? run_setup_window() : run_tray(false);
     if (a[0] == L"--tray") return run_tray(true);
+    if (a[0] == L"--open") return run_tray(data_dir_custom(), true);
     if (a[0] == L"--install" && a.size() > 1) return install(a[1]);
     if (a[0] == L"--uninstall") return uninstall();
+    if (a[0] == L"--stop") return stop_app();
+    if (a[0] == L"--start") return start_app();
+    if (a[0] == L"--test-version-line" && a.size() > 1 && data_dir_custom()) return test_version_line(a[1]);
     if (a[0] == L"--host") return run_host();
     if (a[0] == L"--settings") return run_settings();
     if (a[0] == L"--add") return add_addons_dialog();

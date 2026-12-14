@@ -324,12 +324,6 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w, m, wp, lp);
 }
 
-static UINT_PTR data_tag() {   // je Datenordner ein eigenes Fenster: mit --data stört es das echte nicht
-    unsigned long long h = 1469598103934665603ULL;
-    for (wchar_t c : data_dir()) h = (h ^ (unsigned long long)towlower(c)) * 1099511628211ULL;
-    return (UINT_PTR)h;
-}
-
 int run_settings() {
     HANDLE once = CreateMutexW(nullptr, FALSE, (L"Local\\" APP_NAME L".Settings." + std::to_wstring(data_tag())).c_str());
     if (!once) return 1;
