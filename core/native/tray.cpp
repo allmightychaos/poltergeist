@@ -7,7 +7,7 @@
 #include <set>
 #include <thread>
 
-enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_TOKEN, ID_SECRET, ID_CONFIG, ID_EXIT, ID_SETUP = 100 };
+enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_TOKEN, ID_SECRET, ID_SETTINGS, ID_EXIT, ID_SETUP = 100 };
 static UINT g_taskbar_created;
 static NOTIFYICONDATAW g_icon = { sizeof g_icon };
 
@@ -84,7 +84,7 @@ static void show_menu(HWND w) {
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, 0, ID_TOKEN, L"Token kopieren");
     AppendMenuW(m, 0, ID_SECRET, L"Geheimnis kopieren");
-    AppendMenuW(m, 0, ID_CONFIG, L"Einstellungsdatei öffnen");
+    AppendMenuW(m, 0, ID_SETTINGS, L"Einstellungen…");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, 0, ID_EXIT, L"Symbol ausblenden");
     POINT p;
@@ -92,14 +92,12 @@ static void show_menu(HWND w) {
     SetForegroundWindow(w);   // sonst schließt das Menü nicht beim Klick daneben
     UINT id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, w, nullptr);
     DestroyMenu(m);
-    wchar_t windir[MAX_PATH];
-    GetWindowsDirectoryW(windir, MAX_PATH);
     switch (id) {
     case ID_ADD: elevated(w, exe_path().c_str(), L"--add"); break;
     case ID_FOLDER: ShellExecuteW(w, L"explore", addons_dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
     case ID_TOKEN: elevated(w, exe_path().c_str(), L"--copy token"); break;
     case ID_SECRET: elevated(w, exe_path().c_str(), L"--copy secret"); break;
-    case ID_CONFIG: elevated(w, (std::wstring(windir) + L"\\System32\\notepad.exe").c_str(), L"\"" + data_dir() + L"\\config.json\""); break;
+    case ID_SETTINGS: elevated(w, exe_path().c_str(), data_dir_custom() ? L"--settings --data \"" + data_dir() + L"\"" : L"--settings"); break;
     case ID_EXIT: DestroyWindow(w); break;
     default: if (id >= ID_SETUP) start_setup(w, addons[id - ID_SETUP]);
     }

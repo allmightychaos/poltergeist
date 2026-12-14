@@ -75,7 +75,7 @@ class Native(unittest.TestCase):
         for _ in range(50):
             try:
                 return self.req("GET", "/status")
-            except OSError:
+            except (OSError, json.JSONDecodeError):   # kommt gerade hoch
                 time.sleep(0.1)
         self.fail("Host antwortet nicht: " + self.log())
 
@@ -117,6 +117,36 @@ class Native(unittest.TestCase):
         self.assertEqual((code, s), (200, {"plugins": {"fake": {"enabled": True, "laeuft": True, "fehlt": False, "farbe": "blau"}}, "busy": []}))
         c = self.config()
         self.assertEqual((c["plugins"]["fake"], c["token"], c["eigenes"], c["port"]), ({"farbe": "rot", "enabled": True}, "tok", 0.5, PORT))
+
+    def test_ausgeschaltetes_addon_startet_status_command_nicht(self):
+        c = self.config()
+        c["plugins"]["fake"]["enabled"] = False
+        self.config(c)
+        self.assertEqual(self.req("GET", "/status"), (200, {"plugins": {"fake": {"enabled": False, "laeuft": True, "fehlt": False}}, "busy": []}))
+        c["plugins"]["fake"]["enabled"] = True
+        self.config(c)
+        self.assertEqual(self.req("GET", "/status")[1]["plugins"]["fake"]["farbe"], "blau")
+
+    def test_belegte_sperre_blockiert_den_host_nicht(self):
+        c = self.config()
+        del c["nonce_ttl"]
+        self.config(c)
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateFileW.restype = wintypes.HANDLE
+        k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k.CreateFileW(str(self.data / "config.lock"), 0x40010000, 0, None, 4, 0x04000000, None)   # schreiben+löschen, exklusiv, löschen beim Schließen
+        self.assertNotEqual(h, wintypes.HANDLE(-1).value)
+        try:
+            t = time.time()
+            self.assertEqual(self.req("GET", "/status")[0], 200)   # läuft mit der gelesenen Fassung weiter
+            self.assertLess(time.time() - t, 2)
+            self.assertNotIn("nonce_ttl", self.config())            # und schreibt nichts
+        finally:
+            k.CloseHandle(h)
+        self.assertEqual(self.req("GET", "/status")[0], 200)
+        self.assertEqual(self.config()["nonce_ttl"], 30)            # Standardwert kommt bei der nächsten Anfrage
+        self.assertFalse((self.data / "config.lock").exists())
 
     def test_unbekannt(self):
         for m, p in (("GET", "/nix"), ("POST", "/fake/nix"), ("POST", "/nix/echo"), ("GET", "/fake/echo"), ("POST", "/fake"), ("POST", "/fake/")):

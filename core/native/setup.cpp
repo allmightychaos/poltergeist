@@ -1,6 +1,7 @@
 // Installationsfenster (normaler Benutzer), Installation und Deinstallation (Adminrechte, nach der Windows-Abfrage).
 // Es gibt kein eigenes Setup-Programm: Die exe installiert sich selbst nach C:\Program Files.
 #include "app.h"
+#include "ui.h"
 #include <ws2tcpip.h>
 #include <aclapi.h>
 #include <commctrl.h>
@@ -14,6 +15,9 @@ namespace fs = std::filesystem;
 
 static const wchar_t RUN_KEY[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const wchar_t UNINSTALL_KEY[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" APP_NAME;
+// Beide Codes kommen vor jeder Änderung am PC und ohne Meldung: das Fenster erklärt es
+enum { EXIT_NO_IP = 3, EXIT_BAD_CONFIG = 4 };   // "--install -": keine gültige Adresse in der Config / die Config ist beschädigt
+static bool g_stopped = false;   // stop_running() lief schon: bei einem Fehler den bisherigen Host wieder starten
 
 std::wstring install_dir() {
     wchar_t p[512];
@@ -21,7 +25,7 @@ std::wstring install_dir() {
     return (n ? std::wstring(p, n) : std::wstring(L"C:\\Program Files")) + L"\\" APP_NAME;
 }
 
-static bool valid_ip(const std::wstring& s) {
+bool valid_ip(const std::wstring& s) {
     IN_ADDR a;
     return InetPtonW(AF_INET, s.c_str(), &a) == 1;
 }
@@ -34,6 +38,7 @@ static std::wstring system_tool(const wchar_t* exe) {
 
 // ---------------------------------------------------------------- mit Adminrechten
 static void stop_running() {
+    g_stopped = true;
     run_hidden(system_tool(L"schtasks.exe") + L"/End /TN " APP_NAME);
     HANDLE tok;
     if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok)) {
@@ -91,14 +96,41 @@ std::wstring task_xml(const std::wstring& exe) {
 
 static int fail(const wchar_t* step) {
     DWORD e = GetLastError();
+    if (g_stopped) run_hidden(system_tool(L"schtasks.exe") + L"/Run /TN " APP_NAME);   // den bisherigen Host wieder starten (ohne Aufgabe wirkungslos)
     MessageBoxW(nullptr, (std::wstring(L"Die Installation ist fehlgeschlagen bei:\n") + step + L"\n\nWindows-Fehler " + std::to_wstring(e)).c_str(),
                 APP_NAME, MB_ICONERROR | MB_SETFOREGROUND);
     return 1;
 }
 
-int install(const std::wstring& ha_ip) {
+// Regel "Poltergeist": der Port gilt nur für diese Adresse. Eine vorhandene Regel wird geändert statt gelöscht,
+// damit sie bei einem Fehler unverändert bleibt.
+bool set_firewall(const std::wstring& port, const std::wstring& ip) {
+    std::wstring netsh = system_tool(L"netsh.exe") + L"advfirewall firewall ";
+    if (!run_hidden(netsh + L"show rule name=" APP_NAME))   // Exit-Code 0: es gibt sie schon
+        return !run_hidden(netsh + L"set rule name=" APP_NAME L" new dir=in action=allow enable=yes protocol=TCP localport=" + port + L" remoteip=" + ip);
+    return !run_hidden(netsh + L"add rule name=" APP_NAME L" dir=in action=allow protocol=TCP localport=" + port + L" remoteip=" + ip);
+}
+
+// Vorhandene Config lesen. Fehlt sie oder (auf einem neuen PC) schon der Datenordner, ist sie leer; false = beschädigt oder nicht lesbar
+static bool read_settings(const std::wstring& cfg, Json& c) {
+    std::string text;
+    c = Json::object();
+    if (read_file(cfg, text)) return Json::parse(text, c) && c.type == Json::Obj;
+    DWORD e = GetLastError();
+    return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+}
+
+// ha_ip "-": die Adresse aus der vorhandenen Config nehmen (Aktualisieren)
+int install(std::wstring ha_ip) {
+    std::wstring dir = install_dir(), exe = dir + L"\\" APP_NAME L".exe", data = data_dir(), cfg = data + L"\\config.json";
+    // Alles, was sich vorher prüfen lässt, kommt vor stop_running(): Ein Fehler soll den PC nicht ohne laufenden Host zurücklassen.
+    Json c;
+    if (!read_settings(cfg, c)) return EXIT_BAD_CONFIG;
+    if (ha_ip == L"-") {
+        ha_ip = widen(c.str("ha_ip"));
+        if (!valid_ip(ha_ip)) return EXIT_NO_IP;
+    }
     if (!valid_ip(ha_ip)) return fail(L"Adresse von Home Assistant prüfen");
-    std::wstring dir = install_dir(), exe = dir + L"\\" APP_NAME L".exe", data = data_dir();
     stop_running();
 
     std::error_code ec;
@@ -109,18 +141,19 @@ int install(const std::wstring& ha_ip) {
     // Add-ons in der Benutzersitzung (z. B. ein Spiel starten) schreiben hier ihr Log
     if (!protect(data + L"\\logs", L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)")) return fail(L"Log-Ordner einrichten");
 
-    std::string text;   // vorhandene Einstellungen (Token, PIN-Verweis, Add-ons) bleiben erhalten
-    Json c = Json::object();
-    std::wstring cfg = data + L"\\config.json";
-    if (read_file(cfg, text) && (!Json::parse(text, c) || c.type != Json::Obj)) return fail(L"vorhandene Einstellungen lesen");
-    c["ha_ip"] = narrow(ha_ip);
+    // vorhandene Einstellungen (Token, PIN-Verweis, Add-ons) bleiben erhalten; unter der Sperre neu gelesen, der Host kann geschrieben haben
+    HANDLE lk = lock_config();
+    if (!lk) return fail(L"Einstellungen sperren (config.lock)");
+    bool ok = read_settings(cfg, c);
+    if (ok) {
+        c["ha_ip"] = narrow(ha_ip);
+        ok = write_file(cfg, c.dump(2));
+    }
+    unlock_config(lk);
+    if (!ok) return fail(L"Einstellungen schreiben");
     std::wstring port = std::to_wstring(c.num("port", 8766));
-    if (!write_file(cfg, c.dump(2))) return fail(L"Einstellungen schreiben");
 
-    std::wstring netsh = system_tool(L"netsh.exe") + L"advfirewall firewall ";
-    run_hidden(netsh + L"delete rule name=" APP_NAME);
-    if (run_hidden(netsh + L"add rule name=" APP_NAME L" dir=in action=allow protocol=TCP localport=" + port + L" remoteip=" + ha_ip))
-        return fail(L"Firewall-Regel anlegen");
+    if (!set_firewall(port, ha_ip)) return fail(L"Firewall-Regel anlegen");
 
     std::wstring xml = task_xml(exe), xml_file = data + L"\\aufgabe.xml";
     std::string bytes("\xFF\xFE", 2);
@@ -174,25 +207,27 @@ int uninstall() {
 // ---------------------------------------------------------------- Fenster
 static HFONT g_font, g_big;
 static HWND g_title, g_text, g_label, g_ip, g_ok, g_cancel;
-static int g_dpi = 96;
-static bool g_done = false;
-static int px(int v) { return MulDiv(v, g_dpi, 96); }
+static bool g_done = false, g_need_ip = true;   // g_need_ip: false beim Aktualisieren, die Adresse steht schon in der Config
+static const DWORD STYLE = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 
-static HWND add(HWND w, const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int cx, int cy, int id, HFONT font) {
-    HWND h = CreateWindowExW(wcscmp(cls, L"EDIT") ? 0 : WS_EX_CLIENTEDGE, cls, text, WS_CHILD | WS_VISIBLE | style,
-                             px(x), px(y), px(cx), px(cy), w, (HMENU)(INT_PTR)id, nullptr, nullptr);
-    SendMessageW(h, WM_SETFONT, (WPARAM)font, TRUE);
-    return h;
+// Knöpfe auf Höhe by (96 dpi) setzen und das Fenster dazu passend hoch machen
+static void layout(HWND w, int by) {
+    SetWindowPos(g_ok, nullptr, px(204), px(by), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    SetWindowPos(g_cancel, nullptr, px(332), px(by), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    RECT r = { 0, 0, px(468), px(by + 54) };
+    AdjustWindowRectExForDpi(&r, STYLE, FALSE, 0, g_dpi);
+    SetWindowPos(w, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
 }
 
 static void start_install(HWND w) {
-    wchar_t ip[64];
-    GetWindowTextW(g_ip, ip, 64);
-    if (!valid_ip(ip)) {
-        MessageBoxW(w, L"Bitte die lokale IP-Adresse von Home Assistant eingeben, zum Beispiel 192.168.1.10.\n\n"
-                       L"Keine URL: Nur dieses Gerät im Heimnetz darf danach Befehle an den PC schicken.", APP_NAME, MB_ICONINFORMATION);
-        SetFocus(g_ip);
-        return;
+    wchar_t ip[64] = L"-";
+    if (g_need_ip) {
+        GetWindowTextW(g_ip, ip, 64);
+        if (!valid_ip(ip)) {
+            MessageBoxW(w, IP_ERROR, APP_NAME, MB_ICONINFORMATION);
+            SetFocus(g_ip);
+            return;
+        }
     }
     EnableWindow(g_ok, FALSE);
     SetWindowTextW(g_text, L"Wird installiert…");
@@ -215,7 +250,21 @@ static void start_install(HWND w) {
         CloseHandle(x.hProcess);
     }
     EnableWindow(g_ok, TRUE);
+    if (code == EXIT_NO_IP) {   // beim Aktualisieren: in der Config fehlt die Adresse
+        g_need_ip = true;
+        SetWindowTextW(g_text, L"Die gespeicherte Adresse von Home Assistant fehlt oder ist ungültig. Bitte trage sie ein und wähle noch einmal „Aktualisieren“.");
+        for (HWND h : { g_label, g_ip }) ShowWindow(h, SW_SHOW);
+        layout(w, 214);
+        SetFocus(g_ip);
+        return;
+    }
+    if (code == EXIT_BAD_CONFIG) {
+        SetWindowTextW(g_text, L"Die Einstellungsdatei (config.json im Datenordner) ist beschädigt. Es wurde nichts geändert. Bitte repariere oder lösche sie.");
+        return;
+    }
     if (code) {
+        std::wstring tray = install_dir() + L"\\" APP_NAME L".exe";   // ein Fehlschlag nach dem Anhalten hat auch das Tray beendet
+        if (GetFileAttributesW(tray.c_str()) != INVALID_FILE_ATTRIBUTES) ShellExecuteW(nullptr, L"open", tray.c_str(), nullptr, nullptr, SW_SHOWNORMAL);   // läuft es noch, beendet es sich sofort
         SetWindowTextW(g_text, L"Nicht installiert. Die Installation braucht Administratorrechte: Bitte noch einmal versuchen und die Windows-Abfrage bestätigen.");
         return;
     }
@@ -227,6 +276,7 @@ static void start_install(HWND w) {
                            L"„Ausgeblendete Symbole“ (kleiner Pfeil nach oben). Dort fügst du als Nächstes deine Add-ons hinzu.");
     SetWindowPos(g_text, nullptr, 0, 0, px(420), px(120), SWP_NOMOVE | SWP_NOZORDER);
     for (HWND h : { g_label, g_ip, g_cancel }) ShowWindow(h, SW_HIDE);
+    layout(w, 214);
     SendMessageW(g_ok, BCM_SETSHIELD, 0, FALSE);
     SetWindowTextW(g_ok, L"Schließen");
     SetFocus(g_ok);
@@ -252,11 +302,8 @@ int run_setup_window() {
     INITCOMMONCONTROLSEX icc = { sizeof icc, ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
     g_dpi = (int)GetDpiForSystem();
-    auto font = [](int size, int weight) {
-        return CreateFontW(-px(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    };
-    g_font = font(14, FW_NORMAL);
-    g_big = font(22, FW_SEMIBOLD);
+    g_font = make_font(14, FW_NORMAL);
+    g_big = make_font(22, FW_SEMIBOLD);
     WNDCLASSW c = {};
     c.lpfnWndProc = proc;
     c.hInstance = GetModuleHandleW(nullptr);
@@ -265,26 +312,27 @@ int run_setup_window() {
     c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     c.hIcon = LoadIconW(c.hInstance, MAKEINTRESOURCEW(1));
     RegisterClassW(&c);
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT r = { 0, 0, px(468), px(268) };
-    AdjustWindowRectExForDpi(&r, style, FALSE, 0, g_dpi);
-    int cx = r.right - r.left, cy = r.bottom - r.top;
-    HWND w = CreateWindowW(c.lpszClassName, APP_NAME L" einrichten", style, (GetSystemMetrics(SM_CXSCREEN) - cx) / 2,
-                           (GetSystemMetrics(SM_CYSCREEN) - cy) / 2, cx, cy, nullptr, nullptr, c.hInstance, nullptr);
     bool update = GetFileAttributesW((install_dir() + L"\\" APP_NAME L".exe").c_str()) != INVALID_FILE_ATTRIBUTES;
+    g_need_ip = !update;
+    RECT r = { 0, 0, px(468), px(update ? 176 : 268) };
+    AdjustWindowRectExForDpi(&r, STYLE, FALSE, 0, g_dpi);
+    int cx = r.right - r.left, cy = r.bottom - r.top;
+    HWND w = CreateWindowW(c.lpszClassName, APP_NAME L" einrichten", STYLE, (GetSystemMetrics(SM_CXSCREEN) - cx) / 2,
+                           (GetSystemMetrics(SM_CYSCREEN) - cy) / 2, cx, cy, nullptr, nullptr, c.hInstance, nullptr);
     g_title = add(w, L"STATIC", update ? APP_NAME L" aktualisieren" : APP_NAME L" installieren", 0, 24, 20, 420, 32, 0, g_big);
-    g_text = add(w, L"STATIC", update ? L"Deine Einstellungen und Add-ons bleiben erhalten."
+    g_text = add(w, L"STATIC", update ? L"Die Adresse von Home Assistant, deine Einstellungen und Add-ons bleiben erhalten."
                                       : L"Home Assistant kann danach Befehle an diesen PC schicken. Was der PC kann, bestimmst du mit Add-ons.",
                  SS_NOPREFIX, 24, 60, 420, 44, 0, g_font);
-    g_label = add(w, L"STATIC", L"Lokale IP-Adresse von Home Assistant (keine URL):", 0, 24, 118, 420, 22, 0, g_font);
+    g_label = add(w, L"STATIC", IP_LABEL, 0, 24, 118, 420, 22, 0, g_font);
     g_ip = add(w, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 24, 142, 200, 28, 100, g_font);
-    SendMessageW(g_ip, EM_SETCUEBANNER, TRUE, (LPARAM)L"z. B. 192.168.1.10");   // bleibt sichtbar, bis getippt wird
-    g_ok = add(w, L"BUTTON", update ? L"Aktualisieren" : L"Installieren", WS_TABSTOP | BS_DEFPUSHBUTTON, 204, 214, 120, 32, IDOK, g_font);
-    g_cancel = add(w, L"BUTTON", L"Abbrechen", WS_TABSTOP, 332, 214, 112, 32, IDCANCEL, g_font);
+    SendMessageW(g_ip, EM_SETCUEBANNER, TRUE, (LPARAM)IP_CUE);   // bleibt sichtbar, bis getippt wird
+    g_ok = add(w, L"BUTTON", update ? L"Aktualisieren" : L"Installieren", WS_TABSTOP | BS_DEFPUSHBUTTON, 204, update ? 122 : 214, 120, 32, IDOK, g_font);
+    g_cancel = add(w, L"BUTTON", L"Abbrechen", WS_TABSTOP, 332, update ? 122 : 214, 112, 32, IDCANCEL, g_font);
     SendMessageW(g_ok, BCM_SETSHIELD, 0, TRUE);
+    if (update) for (HWND h : { g_label, g_ip }) ShowWindow(h, SW_HIDE);
     ShowWindow(w, SW_SHOWNORMAL);
     SetForegroundWindow(w);
-    SetFocus(g_ip);
+    SetFocus(update ? g_ok : g_ip);
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0)
         if (!IsDialogMessageW(w, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }

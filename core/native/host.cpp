@@ -7,6 +7,7 @@
 #include <ws2tcpip.h>
 #include <bcrypt.h>
 #include <http.h>
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -49,7 +50,7 @@ static bool same(const std::string& a, const std::string& b) {   // Laufzeit hä
 
 // Config neu lesen und fehlende Standardwerte ergänzen. Änderungen wirken dadurch ohne Neustart (außer host/port).
 // Eine kaputte Datei wird nie überschrieben: dann gilt die letzte gültige Fassung weiter.
-static bool load_config(const std::vector<Addon>& addons) {
+static bool read_fill(const std::vector<Addon>& addons, Json& out, bool& changed) {
     std::wstring path = data_dir() + L"\\config.json";
     std::string text;
     Json c = Json::object();
@@ -74,7 +75,28 @@ static bool load_config(const std::vector<Addon>& addons) {
             for (size_t i = 0; i < d->k.size(); i++) if (!s.find(d->k[i])) s[d->k[i]] = d->a[i];
         if (!s.find("enabled")) s["enabled"] = true;
     }
-    if (c.dump() != before && !write_file(path, c.dump(2))) log("FEHLER: config.json nicht schreibbar");
+    changed = c.dump() != before;
+    out = std::move(c);
+    return true;
+}
+
+// Geschrieben wird nur mit der Sperre und nach erneutem Lesen (jemand anderes kann zwischendurch geändert haben). Ist sie belegt, gilt
+// die gelesene Fassung mit den Standardwerten weiter; ergänzt wird bei einer späteren Anfrage.
+bool read_config(const std::vector<Addon>& addons, Json& out, bool locked) {
+    bool changed;
+    if (!read_fill(addons, out, changed)) return false;
+    if (!changed) return true;
+    HANDLE lk = locked ? nullptr : lock_config(0);
+    if (!locked && !lk) return true;
+    bool ok = locked || read_fill(addons, out, changed);
+    if (ok && changed && !write_file(data_dir() + L"\\config.json", out.dump(2))) log("FEHLER: config.json nicht schreibbar");
+    unlock_config(lk);
+    return ok;
+}
+
+static bool load_config(const std::vector<Addon>& addons, bool locked = false) {
+    Json c;
+    if (!read_config(addons, c, locked)) return false;
     g_cfg = std::move(c);
     return true;
 }
@@ -107,17 +129,23 @@ static Reply state(int code, const char* msg) { Reply r; r.code = code; r.body["
 
 static Reply status(const std::vector<Addon>& addons) {
     Json plugins = Json::object(), busy = Json::array();
+    std::vector<std::wstring> running = process_names();   // einmal je Anfrage
     for (auto& a : addons) {
         Json info = Json::object();
         Vars vars;
+        bool enabled;
         {
             Guard l(g_lock);
-            info["enabled"] = g_cfg["plugins"][a.name].flag("enabled", true);
+            enabled = g_cfg["plugins"][a.name].flag("enabled", true);
             vars = make_vars(a, nullptr);
         }
+        info["enabled"] = enabled;
         if (auto st = a.manifest.find("status"))          // {"feld": {"process": "x.exe"}} -> läuft das Programm?
-            for (size_t i = 0; i < st->k.size(); i++) info[st->k[i]] = process_running(widen(st->a[i].str("process")));
-        if (a.manifest.flag("status_command", false)) {   // "<exe> status" liefert weitere Felder
+            for (size_t i = 0; i < st->k.size(); i++) {
+                std::wstring exe = widen(st->a[i].str("process"));
+                info[st->k[i]] = std::any_of(running.begin(), running.end(), [&](const std::wstring& n) { return !_wcsicmp(n.c_str(), exe.c_str()); });
+            }
+        if (enabled && a.manifest.flag("status_command", false)) {   // "<exe> status" liefert weitere Felder (ein ausgeschaltetes Add-on startet nicht)
             Reply s = run_system(a, "status", vars, 5000);
             for (size_t i = 0; i < s.body.k.size(); i++) info[s.body.k[i]] = s.body.a[i];
         }
@@ -299,8 +327,13 @@ static bool install_zip(const fs::path& zip) {
         }
     fs::remove_all(tmp, ec);
     if (retry) return false;
-    if (found) fs::remove(zip, ec);
-    else {
+    if (found) {
+        for (int i = 0; i < 10 && fs::exists(zip, ec); i++) {   // ein Virenscanner kann die Datei noch halten: nur das Löschen wiederholen
+            fs::remove(zip, ec);
+            if (fs::exists(zip, ec)) Sleep(200);
+        }
+        if (fs::exists(zip, ec)) log("FEHLER: " + narrow(zip.filename().wstring()) + " ließ sich nicht löschen");
+    } else {
         log("FEHLER: " + narrow(zip.filename().wstring()) + " enthält kein Add-on");
         MoveFileExW(zip.c_str(), (zip.wstring() + L".ungueltig").c_str(), MOVEFILE_REPLACE_EXISTING);
     }
@@ -337,11 +370,17 @@ int setup_addon(const std::string& name) {
     for (auto& a : addons) {
         if (a.name != name || a.manifest.str("setup").empty()) continue;
         if (!load_config(addons)) return 2;
-        int code = run_setup(a, make_vars(a, nullptr));
+        int code = run_setup(a, make_vars(a, nullptr));   // ohne Sperre: das Fenster des Add-ons bleibt beliebig lange offen
         if (code) return code;
-        if (!load_config(addons)) return 2;   // könnte sich inzwischen geändert haben
-        g_cfg["plugins"][name]["enabled"] = true;
-        return write_file(data_dir() + L"\\config.json", g_cfg.dump(2)) ? 0 : 2;
+        HANDLE lk = lock_config();
+        if (!lk) return 2;
+        bool ok = load_config(addons, true);   // könnte sich inzwischen geändert haben
+        if (ok) {
+            g_cfg["plugins"][name]["enabled"] = true;
+            ok = write_file(data_dir() + L"\\config.json", g_cfg.dump(2));
+        }
+        unlock_config(lk);
+        return ok ? 0 : 2;
     }
     return 2;
 }

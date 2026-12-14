@@ -29,9 +29,15 @@ HA ──HTTP/LAN──► Poltergeist.exe --host   (SYSTEM, Aufgabe "beim Syste
 3. Tray-Symbol → "Token kopieren" und "Geheimnis kopieren" für HA.
 4. Nur für `unlock`: Tray-Symbol → "Entsperren: PIN hinterlegen…". Das schaltet das Entsperren auch ein.
 
-Aktualisieren: neues Setup öffnen. Deinstallieren: Windows-Einstellungen → Apps.
+Aktualisieren: neues Setup öffnen. Es merkt sich die HA-Adresse aus der Config und fragt nur danach, wenn sie fehlt. Ist die Config beschädigt, bricht
+das Setup vor jeder Änderung ab; ein späterer Fehler startet den bisherigen Host wieder. Deinstallieren: Windows-Einstellungen → Apps.
 
-Änderungen an `config.json` wirken sofort, nur `host` und `port` brauchen einen Neustart der Aufgabe "Poltergeist".
+**Einstellungen:** Tray-Symbol → "Einstellungen…" (Windows-Abfrage). Das Fenster zeigt die HA-Adresse, je Add-on ein Kästchen "ein/aus" und die Felder
+aus `settings` im Manifest. Gespeichert wird nur, was geändert wurde, und nur mit gültigen Werten. Eine geänderte HA-Adresse stellt auch die Firewall-Regel um.
+Token und Geheimnis zeigt das Fenster nie. "Datei öffnen" öffnet `config.json` im Editor.
+
+Änderungen an `config.json` wirken sofort, nur `host` und `port` brauchen einen Neustart der Aufgabe "Poltergeist". Wer `config.json` ändert
+(Host, Setup, Einstellungsfenster, Aktualisieren), nimmt vorher die Sperrdatei `config.lock` im Datenordner, damit keine Änderung verloren geht.
 
 ## HTTP-API
 
@@ -56,7 +62,12 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
   "defaults": {"enabled": true, "farbe": "rot"},
   "actions": {"los": {"auth": "token", "run_as": "system", "rate_limit": 0}},
   "status": {"laeuft": {"process": "notepad.exe"}},
-  "status_command": false
+  "status_command": false,
+  "settings": [
+    {"key": "farbe", "label": "Farbe"},
+    {"key": "wartezeit", "label": "Wartezeit (Sekunden)", "min": 1, "max": 60},
+    {"key": "pfad", "label": "Programmdatei", "type": "file"}
+  ]
 }
 ```
 
@@ -70,6 +81,9 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
   Optional: `"setup_again": "PIN ändern…"` ist die Beschriftung des Menüpunkts, sobald das Add-on eingerichtet ist. `"setup_file": "pin_file"`
   nennt die Einstellung, deren Standardpfad auf Existenz geprüft wird: Gibt es die Datei, gilt das Add-on als eingerichtet. Ohne
   `setup_again` bleibt es bei `setup`. Beispiel `unlock`: erst "Entsperren: PIN hinterlegen…", danach "Entsperren: PIN ändern…".
+- `settings` (optional) legt fest, was das Einstellungsfenster zeigt: `key` (muss in `defaults` stehen), `label`, `type` (nur `"file"`: Feld mit
+  "Durchsuchen…") sowie `min` und `max` für Zahlen. Der Typ (Zahl, Text, ja/nein) folgt dem Wert in `defaults`; Listen und Objekte werden nicht gezeigt.
+  Das Kästchen "ein/aus" hat jedes Add-on, auch ohne `defaults`.
 - Add-ons mit `run_as: system` haben volle Rechte auf dem PC: nur aus vertrauenswürdiger Quelle installieren.
 
 ## Entwickeln
@@ -78,11 +92,15 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
 .\build-native.ps1
 ```
 ```powershell
-py -m unittest tests.test_native
+py tests/unsichtbar.py -m unittest tests.test_native
+py tests/unsichtbar.py -m unittest tests.test_settings
 ```
 
 Der Build braucht Visual Studio 2022 mit C++ und landet in `%USERPROFILE%\poltergeist-build\native`. Die Tests starten die echte exe auf Port 8798
 (nur localhost). Add-ons: `build-addon.ps1` im jeweiligen Ordner. Icon: `native\icon\build_icon.py`.
+`tests/unsichtbar.py` startet die Tests auf einem eigenen, unsichtbaren Windows-Desktop: Fenster, Meldungen und Fokus stören niemanden, der
+am PC arbeitet. Am Ende steht, wie viele Fenster trotzdem auf dem sichtbaren Desktop erschienen sind (soll 0 sein). Für `unlock`:
+`py ..\core\tests\unsichtbar.py -m unittest tests.test_pin_dialog` im Ordner `unlock`. Immer nur ein Lauf gleichzeitig.
 API lokal prüfen (Admin-PowerShell): `scripts\test-api.ps1`.
 
 `poltergeist/`, `run.py`, `build.ps1`, `scripts/install.ps1` und `tests/test_host.py` sind die abgelöste Python-Fassung.

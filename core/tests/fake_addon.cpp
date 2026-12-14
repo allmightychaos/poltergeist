@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
         puts("202 {\"status\": \"started\"}"); fflush(stdout); Sleep(1500); puts("spaet fertig");
     } else if (!strcmp(a, "status")) puts("200 {\"farbe\": \"blau\"}");
     else if (!strcmp(a, "garbage")) puts("kein json");
-    else if (!strcmp(a, "user")) Sleep(1000);
+    else if (!strcmp(a, "user")) Sleep(3000);   // lang genug, dass Tests den Zustand "busy" sicher sehen
     else if (!strcmp(a, "setup")) return atoi(env(L"SET_CODE"));   // Einrichten: Ergebnis steht in den Einstellungen
     return 0;
 }

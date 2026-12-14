@@ -18,8 +18,11 @@ std::wstring exe_path();
 std::wstring exe_dir();
 std::wstring data_dir();                          // C:\ProgramData\Poltergeist, beim Testen per --data
 void set_data_dir(const std::wstring& dir);
+bool data_dir_custom();                           // wurde --data angegeben (Entwicklung/Test)?
 bool read_file(const std::wstring& path, std::string& out);
 bool write_file(const std::wstring& path, const std::string& text);   // erst Nebendatei, dann ersetzen
+HANDLE lock_config(DWORD wait_ms = 5000);         // config.lock im Datenordner: nur einer ändert config.json (lesen, ändern, schreiben); nullptr = nicht bekommen
+void unlock_config(HANDLE h);                     // nie festhalten, während netsh oder das Fenster eines Add-ons läuft
 void log_to(const std::wstring& path);
 void log(const std::string& msg);
 
@@ -30,21 +33,25 @@ std::vector<Addon> scan_addons();
 // process.cpp
 using Vars = std::vector<std::pair<std::string, std::string>>;   // zusätzliche Umgebungsvariablen
 struct Reply { int code = 500; Json body; };
-bool process_running(const std::wstring& exe);
+std::vector<std::wstring> process_names();        // Momentaufnahme: Namen aller laufenden Programme
 Reply run_system(const Addon& a, const std::string& action, const Vars& vars, DWORD timeout_ms);
 int run_user(const Addon& a, const std::string& action, const Vars& vars);   // Exit-Code, -1 = nicht gestartet
 int run_setup(const Addon& a, const Vars& vars);   // "<exe> setup" mit eigenem Fenster -> Exit-Code, -1 = nicht gestartet
 int run_hidden(std::wstring cmd);                 // Windows-Werkzeug ohne Fenster -> Exit-Code, -1 = nicht gestartet
 bool unpack_zip(const std::wstring& zip, const std::wstring& target);
 
-// host.cpp, tray.cpp, setup.cpp
+// host.cpp, tray.cpp, setup.cpp, settings.cpp
 int run_host();
+bool read_config(const std::vector<Addon>& addons, Json& out, bool locked = false);   // config.json lesen, Standardwerte ergänzen (und speichern, wenn die Sperre frei ist; locked: Aufrufer hält sie); false = kaputt
 int setup_addon(const std::string& name);
 int run_tray(bool dev);
 bool host_running();
 std::wstring install_dir();
 int run_setup_window();
-int install(const std::wstring& ha_ip);
+int run_settings();
+bool valid_ip(const std::wstring& s);
+bool set_firewall(const std::wstring& port, const std::wstring& ip);   // Regel nur für diese Adresse; bei Fehler bleibt die alte
+int install(std::wstring ha_ip);                  // "-": Adresse aus der Config
 int uninstall();
 int add_addons_dialog();
 int copy_secret(const std::string& key);

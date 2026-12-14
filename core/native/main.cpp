@@ -4,6 +4,7 @@
 //   --install IP, --uninstall   (Adminrechte)
 //   --host [--data ORDNER]  HTTP-Server und Add-ons, läuft als SYSTEM (Aufgabe "beim Systemstart")
 //   --add                   Dateiauswahl, kopiert Add-ons in den Add-on-Ordner (Adminrechte)
+//   --settings [--data ORDNER]  Einstellungsfenster (Adminrechte)
 //   --setup ADD-ON          Add-on einrichten und einschalten (Adminrechte)
 //   --copy token|secret     Wert in die Zwischenablage (Adminrechte)
 #include "app.h"
@@ -22,6 +23,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (a[0] == L"--install" && a.size() > 1) return install(a[1]);
     if (a[0] == L"--uninstall") return uninstall();
     if (a[0] == L"--host") return run_host();
+    if (a[0] == L"--settings") return run_settings();
     if (a[0] == L"--add") return add_addons_dialog();
     if (a[0] == L"--setup" && a.size() > 1) return setup_addon(narrow(a[1]));
     if (a[0] == L"--copy" && a.size() > 1) return copy_secret(narrow(a[1]));

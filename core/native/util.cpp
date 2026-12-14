@@ -33,6 +33,7 @@ std::wstring data_dir() {
     return (n ? std::wstring(p, n) : std::wstring(L"C:\\ProgramData")) + L"\\" APP_NAME;
 }
 void set_data_dir(const std::wstring& dir) { g_data = dir; }
+bool data_dir_custom() { return !g_data.empty(); }
 std::wstring addons_dir() { return exe_dir() + L"\\addons"; }
 
 bool read_file(const std::wstring& path, std::string& out) {
@@ -54,10 +55,25 @@ bool write_file(const std::wstring& path, const std::string& text) {
     HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     DWORD n = 0;
-    bool ok = WriteFile(h, text.data(), (DWORD)text.size(), &n, nullptr) && n == text.size();
+    bool ok = WriteFile(h, text.data(), (DWORD)text.size(), &n, nullptr) && n == text.size() && FlushFileBuffers(h);   // der Strom kann ausfallen
     CloseHandle(h);
-    return ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    return ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
+
+// Sperrdatei statt benanntem Mutex: im Datenordner dürfen nur SYSTEM und Administratoren Dateien anlegen, ein Benutzer kann sie also
+// nicht besetzen. Sie verschwindet mit dem Schließen. Gewartet wird nur, solange jemand anderes sie hält.
+HANDLE lock_config(DWORD wait_ms) {
+    std::wstring path = data_dir() + L"\\config.lock";
+    ULONGLONG end = GetTickCount64() + wait_ms;
+    for (;;) {
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        if (h != INVALID_HANDLE_VALUE) return h;
+        DWORD e = GetLastError();
+        if ((e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED && e != ERROR_LOCK_VIOLATION) || GetTickCount64() >= end) return nullptr;
+        Sleep(50);
+    }
+}
+void unlock_config(HANDLE h) { if (h) CloseHandle(h); }
 
 void log_to(const std::wstring& path) { g_log = path; }
 void log(const std::string& msg) {

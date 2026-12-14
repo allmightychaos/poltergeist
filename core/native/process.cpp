@@ -6,14 +6,14 @@
 #include <memory>
 #include <thread>
 
-bool process_running(const std::wstring& exe) {
+std::vector<std::wstring> process_names() {
+    std::vector<std::wstring> out;
     HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (s == INVALID_HANDLE_VALUE) return false;
+    if (s == INVALID_HANDLE_VALUE) return out;
     PROCESSENTRY32W e = { sizeof e };
-    bool hit = false;
-    for (BOOL ok = Process32FirstW(s, &e); ok && !hit; ok = Process32NextW(s, &e)) hit = !_wcsicmp(e.szExeFile, exe.c_str());
+    for (BOOL ok = Process32FirstW(s, &e); ok; ok = Process32NextW(s, &e)) out.push_back(e.szExeFile);
     CloseHandle(s);
-    return hit;
+    return out;
 }
 
 // Umgebungsblock kopieren und um vars ergänzen. Fremde SET_/ARG_-Variablen fliegen raus, Werte mit NUL auch:

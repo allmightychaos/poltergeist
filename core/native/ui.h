@@ -1,0 +1,24 @@
+// Kleine Helfer für die Fenster von Setup und Einstellungen (nur Win32, keine eigene Bibliothek).
+#pragma once
+#include "app.h"
+
+inline int g_dpi = 96;   // vor dem ersten Fenster setzen: GetDpiForSystem()
+inline int px(int v) { return MulDiv(v, g_dpi, 96); }
+
+inline HFONT make_font(int size, int weight) {
+    return CreateFontW(-px(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+}
+
+// Steuerelement in Pixeln bei 96 dpi anlegen (wird auf den Bildschirm umgerechnet)
+inline HWND add(HWND w, const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int cx, int cy, int id, HFONT font) {
+    HWND h = CreateWindowExW(wcscmp(cls, L"EDIT") ? 0 : WS_EX_CLIENTEDGE, cls, text, WS_CHILD | WS_VISIBLE | style,
+                             px(x), px(y), px(cx), px(cy), w, (HMENU)(INT_PTR)id, nullptr, nullptr);
+    SendMessageW(h, WM_SETFONT, (WPARAM)font, TRUE);
+    return h;
+}
+
+// Eingabe der HA-Adresse: in Setup und Einstellungen gleich
+inline const wchar_t IP_LABEL[] = L"Lokale IP-Adresse von Home Assistant (keine URL):";
+inline const wchar_t IP_CUE[] = L"z. B. 192.168.1.10";
+inline const wchar_t IP_ERROR[] = L"Bitte die lokale IP-Adresse von Home Assistant eingeben, zum Beispiel 192.168.1.10.\n\n"
+                                  L"Keine URL: Nur dieses Gerät im Heimnetz darf danach Befehle an den PC schicken.";
