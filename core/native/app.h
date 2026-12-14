@@ -55,7 +55,6 @@ bool set_firewall(const std::wstring& port, const std::wstring& ip);   // Regel 
 int install(std::wstring ha_ip);                  // "-": Adresse aus der Config
 int uninstall();
 int stop_app();                                   // --stop (Adminrechte): Aufgabe, Host, Add-ons und Tray beenden
-int test_version_line(const std::wstring& v);     // --test-version-line A.B.C --data ORDNER (nur Test)
 int start_app();                                  // --start (Adminrechte): Aufgabe starten
 int add_addons_dialog();
 int copy_secret(const std::string& key);

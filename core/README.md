@@ -29,14 +29,19 @@ HA ──HTTP/LAN──► Poltergeist.exe --host   (SYSTEM, Aufgabe "beim Syste
 3. Tray-Symbol → "Token kopieren" und "Geheimnis kopieren" für HA.
 4. Nur für `unlock`: Tray-Symbol → "Entsperren: PIN hinterlegen…". Das schaltet das Entsperren auch ein.
 
-**Beenden und Starten:** Tray-Symbol → "Poltergeist beenden" (Rückfrage, Windows-Abfrage) hält Aufgabe, Host, Add-ons und Tray an; bis zum nächsten
-Windows-Start erreicht Home Assistant den PC nicht. Läuft der Host nicht, heißt der Eintrag "Poltergeist starten". Der Startmenü-Eintrag "Poltergeist" ruft
+**Beenden und Starten:** Tray-Symbol → "Poltergeist beenden" (Rückfrage, Windows-Abfrage) hält Aufgabe, Host, Add-ons und Tray an (das Tray beendet sich nur, wenn das
+Beenden gelang, und entfernt sein Symbol selbst); Home Assistant erreicht den PC dann nicht, bis er neu gestartet wird oder Poltergeist im Startmenü
+geöffnet wird (Schnellstart: das Herunterfahren ist kein Neustart). Läuft der Host nicht, heißt der Eintrag "Poltergeist starten"; er wartet, bis der Host läuft, und meldet sonst einen Fehler.
+Die Aufgabe startet beim Systemstart und zusätzlich bei jeder Anmeldung (falls der Systemstart bei aktivem Schnellstart nicht auslöst; eine Instanz). Der Startmenü-Eintrag "Poltergeist" ruft
 die exe mit `--open` auf: wie ein normaler Tray-Start, startet aber zusätzlich den Host, falls er nicht läuft (Windows-Abfrage; abgelehnt: nur das Tray läuft).
 Der Autostart bei der Anmeldung nutzt kein Argument, dort erscheint nie eine Abfrage. Ein zweiter Start bei laufendem Tray zeigt dort "Poltergeist läuft schon…".
 `poltergeist.log` wird ab 1 MB zu `poltergeist.log.alt`.
 
-Aktualisieren: neues Setup öffnen. Es merkt sich die HA-Adresse aus der Config und fragt nur danach, wenn sie fehlt. Ist die Config beschädigt, bricht
-das Setup vor jeder Änderung ab; ein späterer Fehler startet den bisherigen Host wieder. Deinstallieren: Windows-Einstellungen → Apps.
+Aktualisieren: neues Setup öffnen (ist dieselbe Version schon installiert und läuft, bietet es "Schließen" oder "Neu installieren"). Die exe wird erst als
+`Poltergeist.exe.neu` kopiert und dann atomar ersetzt; schlägt das fehl, bleibt die alte heil. Es merkt sich die HA-Adresse aus der Config und fragt nur danach, wenn sie fehlt. Ist die Config beschädigt, bricht
+das Setup vor jeder Änderung ab; ein späterer Fehler startet den bisherigen Host wieder. Fehlt `config.json` beim Aktualisieren, gilt die zuerst gelesene
+Fassung (kein neuer Token). Fehlt sie bei laufendem Host, stellt der Host sie aus seiner letzten gültigen Fassung wieder her (gleicher Token und Geheimnis).
+Ist das Programm weg, aber Daten oder Add-ons da und `config.json` fehlt, sagt das Setup, dass Token und Geheimnis neu erzeugt werden. Deinstallieren: Windows-Einstellungen → Apps.
 
 **Einstellungen:** Tray-Symbol → "Einstellungen…" (Windows-Abfrage). Das Fenster zeigt die HA-Adresse, je Add-on ein Kästchen "ein/aus" und die Felder
 aus `settings` im Manifest. Gespeichert wird nur, was geändert wurde, und nur mit gültigen Werten. Eine geänderte HA-Adresse stellt auch die Firewall-Regel um.

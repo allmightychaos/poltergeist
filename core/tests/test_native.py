@@ -229,6 +229,13 @@ class Native(unittest.TestCase):
         self.assertEqual(p.returncode, 2)
         self.assertEqual((self.data / "config.json").read_text(), "{kaputt")
 
+    def test_fehlende_config_wird_mit_gleichem_token_wiederhergestellt(self):
+        (self.data / "config.json").unlink()
+        self.assertEqual(self.req("GET", "/status")[0], 200)   # derselbe Token gilt weiter
+        self.assertTrue(self.wait_for(lambda: (self.data / "config.json").exists()))
+        c = self.config()
+        self.assertEqual((c["token"], c["secret"]), ("tok", "geheim"))
+
     def zip(self, name, files):
         with zipfile.ZipFile(self.dir / name, "w") as z:
             for n, d in files.items():

@@ -7,7 +7,7 @@
 #include <set>
 #include <thread>
 
-enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, WM_RUNNING, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_TOKEN, ID_SECRET, ID_SETTINGS, ID_EXIT, ID_START, ID_SETUP = 100 };
+enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, WM_RUNNING, WM_STOP_DONE, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_TOKEN, ID_SECRET, ID_SETTINGS, ID_EXIT, ID_START, ID_SETUP = 100 };
 static UINT g_taskbar_created;
 static NOTIFYICONDATAW g_icon = { sizeof g_icon };
 
@@ -49,6 +49,26 @@ static void start_setup(HWND w, const Addon& a) {
         GetExitCodeProcess(h, &code);
         CloseHandle(h);
         if (!PostMessageW(w, WM_SETUP_DONE, code, (LPARAM)title)) delete title;
+    }).detach();
+}
+
+// "--stop" mit Adminrechten starten. Meldet es Erfolg (WM_STOP_DONE, wp = 0), beendet sich das Tray sauber; sonst bleibt es.
+static void start_stop(HWND w) {
+    std::wstring self = exe_path();
+    SHELLEXECUTEINFOW x = { sizeof x };
+    x.fMask = SEE_MASK_NOCLOSEPROCESS;
+    x.hwnd = w;
+    x.lpVerb = L"runas";
+    x.lpFile = self.c_str();
+    x.lpParameters = L"--stop";
+    x.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&x) || !x.hProcess) return;   // Windows-Abfrage abgelehnt: alles bleibt
+    std::thread([w, h = x.hProcess] {
+        DWORD code = 1;
+        WaitForSingleObject(h, INFINITE);
+        GetExitCodeProcess(h, &code);
+        CloseHandle(h);
+        PostMessageW(w, WM_STOP_DONE, code, 0);
     }).detach();
 }
 
@@ -100,8 +120,8 @@ static void show_menu(HWND w) {
     case ID_SECRET: elevated(w, exe_path().c_str(), L"--copy secret"); break;
     case ID_SETTINGS: elevated(w, exe_path().c_str(), data_dir_custom() ? L"--settings --data \"" + data_dir() + L"\"" : L"--settings"); break;
     case ID_EXIT:
-        if (MessageBoxW(w, APP_NAME L" beenden?\n\nHome Assistant erreicht diesen PC dann nicht mehr, bis Windows oder " APP_NAME L" das nächste Mal gestartet wird.",
-                        APP_NAME, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) elevated(w, exe_path().c_str(), L"--stop");   // beendet auch dieses Symbol
+        if (MessageBoxW(w, APP_NAME L" beenden?\n\nHome Assistant erreicht diesen PC dann nicht mehr, bis du den PC neu startest oder " APP_NAME L" im Startmenü öffnest.",
+                        APP_NAME, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) start_stop(w);
         break;
     case ID_START: elevated(w, exe_path().c_str(), L"--start"); break;
     default: if (id >= ID_SETUP) start_setup(w, addons[id - ID_SETUP]);
@@ -116,6 +136,10 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_RUNNING:   // ein zweiter Start (z. B. aus dem Startmenü) meldet sich
         notify(APP_NAME, L"Poltergeist läuft schon, das Symbol ist unten rechts", NIIF_INFO);
+        return 0;
+    case WM_STOP_DONE:
+        if (!wp) DestroyWindow(w);   // entfernt das Symbol und beendet das Tray
+        else notify(APP_NAME, L"Konnte nicht beendet werden", NIIF_ERROR);
         return 0;
     case WM_SETUP_DONE: {   // 0 = eingerichtet, 1 = abgebrochen, sonst Fehler
         auto title = (std::wstring*)lp;

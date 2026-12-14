@@ -49,14 +49,21 @@ static bool same(const std::string& a, const std::string& b) {   // Laufzeit hä
 }
 
 // Config neu lesen und fehlende Standardwerte ergänzen. Änderungen wirken dadurch ohne Neustart (außer host/port).
-// Eine kaputte Datei wird nie überschrieben: dann gilt die letzte gültige Fassung weiter.
+// Eine kaputte Datei wird nie überschrieben: dann gilt die letzte gültige Fassung weiter. Fehlt die Datei bei laufendem Host, wird sie
+// aus der letzten gültigen Fassung wiederhergestellt (gleicher Token und Geheimnis); neue entstehen nur ohne eine solche (erster Start;
+// Einstellungen und Setup haben keine).
 static bool read_fill(const std::vector<Addon>& addons, Json& out, bool& changed) {
     std::wstring path = data_dir() + L"\\config.json";
     std::string text;
     Json c = Json::object();
+    bool missing = false;
     if (read_file(path, text)) {
         if (!Json::parse(text, c) || c.type != Json::Obj) { log("FEHLER: config.json ist kein gültiges JSON"); return false; }
     } else if (GetLastError() != ERROR_FILE_NOT_FOUND) { log("FEHLER: config.json nicht lesbar"); return false; }
+    else {
+        Guard l(g_lock);
+        if (g_cfg.type == Json::Obj && !g_cfg.str("token").empty()) { c = g_cfg; missing = true; log("config.json fehlte, wird wiederhergestellt"); }
+    }
     std::string before = c.dump();
     auto def = [&](const char* k, const Json& v) { if (!c.find(k)) c[k] = v; };
     def("host", "0.0.0.0");
@@ -75,7 +82,7 @@ static bool read_fill(const std::vector<Addon>& addons, Json& out, bool& changed
             for (size_t i = 0; i < d->k.size(); i++) if (!s.find(d->k[i])) s[d->k[i]] = d->a[i];
         if (!s.find("enabled")) s["enabled"] = true;
     }
-    changed = c.dump() != before;
+    changed = missing || c.dump() != before;
     out = std::move(c);
     return true;
 }

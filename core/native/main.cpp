@@ -28,7 +28,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (a[0] == L"--uninstall") return uninstall();
     if (a[0] == L"--stop") return stop_app();
     if (a[0] == L"--start") return start_app();
-    if (a[0] == L"--test-version-line" && a.size() > 1 && data_dir_custom()) return test_version_line(a[1]);
     if (a[0] == L"--host") return run_host();
     if (a[0] == L"--settings") return run_settings();
     if (a[0] == L"--add") return add_addons_dialog();

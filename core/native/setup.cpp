@@ -10,6 +10,7 @@
 #include <shlobj.h>
 #include <winver.h>
 #include <tlhelp32.h>
+#include <algorithm>
 #include <filesystem>
 namespace fs = std::filesystem;
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -38,8 +39,18 @@ static std::wstring system_tool(const wchar_t* exe) {
 }
 
 // ---------------------------------------------------------------- mit Adminrechten
-static void stop_running() {
+static BOOL CALLBACK tray_pid(HWND w, LPARAM lp) {
+    wchar_t cls[64];
+    DWORD pid;
+    if (GetClassNameW(w, cls, 64) && !wcscmp(cls, APP_NAME L".Tray") && GetWindowThreadProcessId(w, &pid)) ((std::vector<DWORD>*)lp)->push_back(pid);
+    return TRUE;
+}
+
+// keep_tray: Tray-Prozesse bleiben (sie beenden sich nach "--stop" selbst und entfernen dabei ihr Symbol)
+static void stop_running(bool keep_tray = false) {
     g_stopped = true;
+    std::vector<DWORD> trays;
+    if (keep_tray) EnumWindows(tray_pid, (LPARAM)&trays);
     run_hidden(system_tool(L"schtasks.exe") + L"/End /TN " APP_NAME);
     HANDLE tok;
     if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok)) {
@@ -53,7 +64,7 @@ static void stop_running() {
     HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     PROCESSENTRY32W e = { sizeof e };
     for (BOOL ok = Process32FirstW(s, &e); ok; ok = Process32NextW(s, &e)) {
-        if (e.th32ProcessID == GetCurrentProcessId()) continue;
+        if (e.th32ProcessID == GetCurrentProcessId() || std::find(trays.begin(), trays.end(), e.th32ProcessID) != trays.end()) continue;
         HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, e.th32ProcessID);
         if (!p) continue;
         wchar_t path[1024];
@@ -114,7 +125,7 @@ static bool set_value(const wchar_t* key, const wchar_t* name, const std::wstrin
 std::wstring task_xml(const std::wstring& exe) {
     return L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"
         L"<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
-        L"<Triggers><BootTrigger /></Triggers>\r\n"
+        L"<Triggers><BootTrigger /><LogonTrigger /></Triggers>\r\n"
         L"<Principals><Principal id=\"a\"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\r\n"
         L"<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"
         L"<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"
@@ -152,8 +163,9 @@ static bool read_settings(const std::wstring& cfg, Json& c) {
 int install(std::wstring ha_ip) {
     std::wstring dir = install_dir(), exe = dir + L"\\" APP_NAME L".exe", data = data_dir(), cfg = data + L"\\config.json";
     // Alles, was sich vorher prüfen lässt, kommt vor stop_running(): Ein Fehler soll den PC nicht ohne laufenden Host zurücklassen.
-    Json c;
+    Json c, first;
     if (!read_settings(cfg, c)) return EXIT_BAD_CONFIG;
+    first = c;
     if (ha_ip == L"-") {
         ha_ip = widen(c.str("ha_ip"));
         if (!valid_ip(ha_ip)) return EXIT_NO_IP;
@@ -163,7 +175,21 @@ int install(std::wstring ha_ip) {
 
     std::error_code ec;
     fs::create_directories(dir + L"\\addons", ec);
-    if (!CopyFileW(exe_path().c_str(), exe.c_str(), FALSE)) return fail(L"Programm kopieren");
+    // erst Nebendatei, dann atomar ersetzen: bei einem Fehler bleibt die alte exe heil (ein Virenscanner kann sie kurz festhalten)
+    std::wstring neu = exe + L".neu";
+    bool moved = CopyFileW(exe_path().c_str(), neu.c_str(), FALSE) != 0;
+    for (int i = 0; moved && i < 10; i++) {
+        if (MoveFileExW(neu.c_str(), exe.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) break;
+        DWORD e = GetLastError();
+        if (i == 9 || (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED)) moved = false;
+        else Sleep(200);
+    }
+    if (!moved) {
+        DWORD e = GetLastError();
+        DeleteFileW(neu.c_str());
+        SetLastError(e);
+        return fail(L"Programm kopieren");
+    }
     fs::create_directories(data + L"\\logs", ec);
     if (!protect(data, L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")) return fail(L"Datenordner schützen");
     // Add-ons in der Benutzersitzung (z. B. ein Spiel starten) schreiben hier ihr Log
@@ -173,6 +199,7 @@ int install(std::wstring ha_ip) {
     HANDLE lk = lock_config();
     if (!lk) return fail(L"Einstellungen sperren (config.lock)");
     bool ok = read_settings(cfg, c);
+    if (ok && c.k.empty()) c = first;   // fehlt sie jetzt, gilt die erste Fassung (keine neuen Token und Geheimnisse)
     if (ok) {
         c["ha_ip"] = narrow(ha_ip);
         ok = write_file(cfg, c.dump(2));
@@ -236,15 +263,25 @@ int uninstall() {
     return 0;
 }
 
-// Aus dem Tray ("Poltergeist beenden" / "starten"), mit Adminrechten. Beenden hält Aufgabe, Host, Add-ons und Tray an;
-// mit Windows startet alles wieder.
+// Aus dem Tray ("Poltergeist beenden" / "starten"), mit Adminrechten. Beenden hält Aufgabe, Host und Add-ons an; das Tray beendet
+// sich bei Erfolg selbst (Exit-Code 0). Danach startet alles wieder, wenn der PC neu startet oder Poltergeist aus dem Startmenü geöffnet wird.
 int stop_app() {
-    stop_running();
-    return 0;
+    stop_running(true);
+    for (int i = 0; i < 10 && host_running(); i++) Sleep(200);
+    if (!host_running()) return 0;
+    MessageBoxW(nullptr, APP_NAME L" konnte nicht beendet werden.", APP_NAME, MB_ICONERROR | MB_SETFOREGROUND);
+    return 1;
 }
 
+// Ein alter Host kann noch als laufend gelten (Mutex) und den Start verschlucken: bis zu dreimal /Run, jeweils auf den Host warten
 int start_app() {
-    return run_hidden(system_tool(L"schtasks.exe") + L"/Run /TN " APP_NAME) ? 1 : 0;
+    for (int t = 0; t < 3 && !host_running(); t++) {
+        if (run_hidden(system_tool(L"schtasks.exe") + L"/Run /TN " APP_NAME)) { Sleep(1000); continue; }
+        for (int i = 0; i < 25 && !host_running(); i++) Sleep(200);
+    }
+    if (host_running()) return 0;
+    MessageBoxW(nullptr, APP_NAME L" konnte nicht gestartet werden. Details stehen in C:\\ProgramData\\Poltergeist\\poltergeist.log.", APP_NAME, MB_ICONERROR | MB_SETFOREGROUND);
+    return 1;
 }
 
 // ---------------------------------------------------------------- Fenster
@@ -273,16 +310,16 @@ static std::wstring version_line(const int (&old)[4]) {
     return L"Installiert ist die neuere Version " + version_text(old) + L". Mit „Aktualisieren“ wird sie durch " + version_text(now) + L" ersetzt.\n";
 }
 
-// Nur zum Testen (nur mit --data): schreibt die Versionszeile für "A.B.C" als installierte Version nach version-line.txt im Datenordner
-int test_version_line(const std::wstring& v) {
-    int old[4] = {};
-    if (swscanf_s(v.c_str(), L"%d.%d.%d", &old[0], &old[1], &old[2]) != 3) return 1;
-    return write_file(data_dir() + L"\\version-line.txt", narrow(version_line(old))) ? 0 : 1;
+// Fehlt die Datei sicher? "Zugriff verweigert" heißt: sie ist da (dieses Fenster hat keine Adminrechte und liest den Datenordner nicht)
+static bool missing(const std::wstring& path) {
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
+    DWORD e = GetLastError();
+    return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
 }
 
 static HFONT g_font, g_big;
 static HWND g_title, g_text, g_label, g_ip, g_ok, g_cancel;
-static bool g_done = false, g_need_ip = true;   // g_need_ip: false beim Aktualisieren, die Adresse steht schon in der Config
+static bool g_done = false, g_same = false, g_need_ip = true;   // g_need_ip: false beim Aktualisieren, die Adresse steht schon in der Config
 static const DWORD STYLE = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 
 // Knöpfe auf Höhe by (96 dpi) setzen und das Fenster dazu passend hoch machen
@@ -327,8 +364,7 @@ static void start_install(HWND w) {
     EnableWindow(g_ok, TRUE);
     if (code == EXIT_NO_IP) {   // beim Aktualisieren: in der Config fehlt die Adresse
         g_need_ip = true;
-        DWORD e = GetFileAttributesW((data_dir() + L"\\config.json").c_str()) == INVALID_FILE_ATTRIBUTES ? GetLastError() : 0;   // "Zugriff verweigert" heißt: sie ist da
-        SetWindowTextW(g_text, e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND
+        SetWindowTextW(g_text, missing(data_dir() + L"\\config.json")
             ? L"Die Einstellungen (config.json) fehlen. Es wird ein neuer Token erzeugt, den du in Home Assistant neu eintragen musst. Bitte trage die Adresse von Home Assistant ein und wähle noch einmal „Aktualisieren“."
             : L"Die gespeicherte Adresse von Home Assistant fehlt oder ist ungültig. Bitte trage sie ein und wähle noch einmal „Aktualisieren“.");
         SetWindowPos(g_label, nullptr, px(24), px(150), 0, 0, SWP_NOSIZE | SWP_NOZORDER);   // unter den längeren Text
@@ -362,11 +398,22 @@ static void start_install(HWND w) {
     SetFocus(g_ok);
 }
 
+enum { ID_REINSTALL = 102 };
+
 static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_COMMAND:
         if (LOWORD(wp) == IDOK) { if (g_done) DestroyWindow(w); else if (IsWindowEnabled(g_ok)) start_install(w); }
         if (LOWORD(wp) == IDCANCEL) DestroyWindow(w);
+        if (LOWORD(wp) == ID_REINSTALL) {   // schon installiert und läuft: die Knöpfe werden zu denen des Aktualisierens
+            g_done = g_same = false;
+            SetWindowTextW(g_title, APP_NAME L" aktualisieren");
+            SetWindowTextW(g_ok, L"Neu installieren");
+            SetWindowTextW(g_cancel, L"Abbrechen");
+            SetWindowLongPtrW(g_cancel, GWLP_ID, IDCANCEL);
+            SendMessageW(g_ok, BCM_SETSHIELD, 0, TRUE);
+            start_install(w);
+        }
         return 0;
     case WM_CTLCOLORSTATIC:
         SetBkMode((HDC)wp, TRANSPARENT);
@@ -394,23 +441,32 @@ int run_setup_window() {
     RegisterClassW(&c);
     bool update = GetFileAttributesW((install_dir() + L"\\" APP_NAME L".exe").c_str()) != INVALID_FILE_ATTRIBUTES;
     g_need_ip = !update;
-    RECT r = { 0, 0, px(468), px(update ? 198 : 268) };
+    // Programm fehlt, aber Einstellungsordner oder Add-ons sind da und config.json fehlt sicher: Token und Geheimnis werden neu erzeugt
+    bool lost = !update && missing(data_dir() + L"\\config.json") && (!missing(data_dir()) || !missing(install_dir() + L"\\addons"));
+    int extra = lost ? 60 : 0;   // Platz für den längeren Text
+    int old[4];
+    bool installed = update && installed_version(install_dir() + L"\\" APP_NAME L".exe", old);
+    int now[4] = { APP_VERSION_NUM };
+    g_same = installed && host_running() && !memcmp(old, now, sizeof old);
+    RECT r = { 0, 0, px(468), px((update ? 198 : 268) + extra) };
     AdjustWindowRectExForDpi(&r, STYLE, FALSE, 0, g_dpi);
     int cx = r.right - r.left, cy = r.bottom - r.top;
     HWND w = CreateWindowW(c.lpszClassName, APP_NAME L" einrichten", STYLE, (GetSystemMetrics(SM_CXSCREEN) - cx) / 2,
                            (GetSystemMetrics(SM_CYSCREEN) - cy) / 2, cx, cy, nullptr, nullptr, c.hInstance, nullptr);
-    g_title = add(w, L"STATIC", update ? APP_NAME L" aktualisieren" : APP_NAME L" installieren", 0, 24, 20, 420, 32, 0, g_big);
-    int old[4];
-    std::wstring line = update && installed_version(install_dir() + L"\\" APP_NAME L".exe", old) ? version_line(old) : L"";
-    g_text = add(w, L"STATIC", update ? (line + L"Die Adresse von Home Assistant, deine Einstellungen und Add-ons bleiben erhalten.").c_str()
-                                      : L"Home Assistant kann danach Befehle an diesen PC schicken. Was der PC kann, bestimmst du mit Add-ons.",
-                 SS_NOPREFIX, 24, 60, 420, update ? 80 : 44, 0, g_font);
-    g_label = add(w, L"STATIC", IP_LABEL, 0, 24, 118, 420, 22, 0, g_font);
-    g_ip = add(w, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 24, 142, 200, 28, 100, g_font);
+    g_title = add(w, L"STATIC", g_same ? APP_NAME L" ist installiert" : update ? APP_NAME L" aktualisieren" : APP_NAME L" installieren", 0, 24, 20, 420, 32, 0, g_big);
+    std::wstring line = installed ? version_line(old) : L"";
+    std::wstring body = g_same ? L"" APP_NAME L" " APP_VERSION L" ist schon installiert und läuft."
+        : update ? line + L"Die Adresse von Home Assistant, deine Einstellungen und Add-ons bleiben erhalten."
+        : std::wstring(L"Home Assistant kann danach Befehle an diesen PC schicken. Was der PC kann, bestimmst du mit Add-ons.") +
+          (lost ? L"\n\nDie Einstellungen (config.json) fehlen. Es werden ein neuer Token und ein neues Geheimnis erzeugt, die du in Home Assistant neu eintragen musst." : L"");
+    g_text = add(w, L"STATIC", body.c_str(), SS_NOPREFIX, 24, 60, 420, update ? 80 : 44 + extra, 0, g_font);
+    g_label = add(w, L"STATIC", IP_LABEL, 0, 24, 118 + extra, 420, 22, 0, g_font);
+    g_ip = add(w, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 24, 142 + extra, 200, 28, 100, g_font);
     SendMessageW(g_ip, EM_SETCUEBANNER, TRUE, (LPARAM)IP_CUE);   // bleibt sichtbar, bis getippt wird
-    g_ok = add(w, L"BUTTON", update ? L"Aktualisieren" : L"Installieren", WS_TABSTOP | BS_DEFPUSHBUTTON, 204, update ? 144 : 214, 120, 32, IDOK, g_font);
-    g_cancel = add(w, L"BUTTON", L"Abbrechen", WS_TABSTOP, 332, update ? 144 : 214, 112, 32, IDCANCEL, g_font);
-    SendMessageW(g_ok, BCM_SETSHIELD, 0, TRUE);
+    g_ok = add(w, L"BUTTON", g_same ? L"Schließen" : update ? L"Aktualisieren" : L"Installieren", WS_TABSTOP | BS_DEFPUSHBUTTON, 204, update ? 144 : 214 + extra, 120, 32, IDOK, g_font);
+    g_cancel = add(w, L"BUTTON", g_same ? L"Neu installieren" : L"Abbrechen", WS_TABSTOP, 332, update ? 144 : 214 + extra, 112, 32, g_same ? ID_REINSTALL : IDCANCEL, g_font);
+    if (g_same) g_done = true;   // "Schließen" beendet nur das Fenster
+    else SendMessageW(g_ok, BCM_SETSHIELD, 0, TRUE);
     if (update) for (HWND h : { g_label, g_ip }) ShowWindow(h, SW_HIDE);
     ShowWindow(w, SW_SHOWNORMAL);
     SetForegroundWindow(w);
