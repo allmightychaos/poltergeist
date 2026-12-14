@@ -14,8 +14,8 @@ entsperren. Nicht geprüft: Entsperren aus Kaltstart, aus Standby und bei ausges
 | `native/unlock.cpp` | `unlock.exe unlock` / `type`: Sperre prüfen, Helfer starten, PIN tippen |
 | `native/pin_dialog.cpp` | `unlock.exe setup`: Fenster zum Hinterlegen der PIN |
 | `build-addon.ps1` | baut `unlock.exe` und packt `unlock.zip` (Visual Studio 2022 mit C++) |
-| `unlock_poc.py`, `POC-RESULTS.md` | der ursprüngliche Proof of Concept und seine Ergebnisse |
-| `poltergeist_unlock/`, `set-pin.ps1`, `tests/` | **abgelöst:** ältere Python-Fassung (Plugin im Python-Host) und PIN-Setup per PowerShell. Nicht mehr verwenden. |
+| `tests/` | Tests für das PIN-Fenster |
+| `POC-RESULTS.md` | Ergebnisse des ursprünglichen Proof of Concept |
 | `TASKS.md` | offene Schritte |
 
 ## Einstellungen (`config.json`, Abschnitt `plugins.unlock`)
@@ -53,5 +53,4 @@ Der Host prüft Token, `enabled`, Rate-Limit (höchstens ein Aufruf pro 60 s, je
 
 ## Proof of Concept
 
-`unlock_poc.py` (tippt Leertaste und die Test-PIN `1234`) und die Messergebnisse stehen in [`POC-RESULTS.md`](POC-RESULTS.md). Das Skript ist nur
-zum Nachvollziehen gedacht und muss als SYSTEM laufen.
+Die Messergebnisse stehen in [`POC-RESULTS.md`](POC-RESULTS.md).

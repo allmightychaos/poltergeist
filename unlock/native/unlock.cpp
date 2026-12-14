@@ -31,7 +31,7 @@ static bool locked() {
     return hit;
 }
 
-// DPAPI-Blob (Machine-Scope) der PIN, geschrieben von pin_dialog.cpp oder set-pin.ps1
+// DPAPI-Blob (Machine-Scope) der PIN, geschrieben von pin_dialog.cpp
 static bool load_pin(const wchar_t* path, char (&pin)[64], DWORD& len) {
     HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
