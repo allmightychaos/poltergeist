@@ -26,7 +26,7 @@ HA ──HTTP/LAN──► Poltergeist.exe --host   (SYSTEM, Aufgabe "beim Syste
 
 1. `Poltergeist-Setup.exe` öffnen, lokale IP-Adresse von HA eingeben, "Installieren". Nur diese Adresse darf danach auf den Port.
 2. Tray-Symbol → "Add-on hinzufügen…" und die Zip-Dateien wählen, oder sie in den Add-on-Ordner kopieren. Kein Neustart nötig.
-3. Tray-Symbol → "Verbindungscode kopieren" (für die HA-Integration, siehe `../ha/`). Für YAML: Untermenü "Für YAML" → "Token kopieren" und "Geheimnis kopieren".
+3. Tray-Symbol → "Verbindungscode kopieren" (für die [HA-Integration](https://github.com/allmightychaos/poltergeist-ha)). Für YAML: Untermenü "Für YAML" → "Token kopieren" und "Geheimnis kopieren".
 4. Nur für `unlock`: Tray-Symbol → "Entsperren: PIN hinterlegen…". Das schaltet das Entsperren auch ein.
 
 **Beenden und Starten:** Tray-Symbol → "Poltergeist beenden" (Rückfrage, Windows-Abfrage) hält Aufgabe, Host, Add-ons und Tray an (das Tray beendet sich nur, wenn das
@@ -120,7 +120,7 @@ py tests/unsichtbar.py -m unittest tests.test_settings
 ```
 
 Der Build braucht Visual Studio 2022 mit C++ und landet in `%USERPROFILE%\poltergeist-build\native`. Die Tests starten die echte exe auf Port 8798
-(nur localhost); `../ha/tests/test_e2e.py` startet sie zusätzlich als Host für die HA-Integration. Add-ons: `build-addon.ps1` im jeweiligen Ordner. Icon: `native\icon\build_icon.py`.
+(nur localhost). Add-ons: `build-addon.ps1` im jeweiligen Ordner. Icon: `native\icon\build_icon.py`.
 `tests/unsichtbar.py` startet die Tests auf einem eigenen, unsichtbaren Windows-Desktop: Fenster, Meldungen und Fokus stören niemanden, der
 am PC arbeitet. Am Ende steht, wie viele Fenster trotzdem auf dem sichtbaren Desktop erschienen sind (soll 0 sein). Für `unlock`:
 `py ..\core\tests\unsichtbar.py -m unittest tests.test_pin_dialog` im Ordner `unlock`. Immer nur ein Lauf gleichzeitig.
