@@ -1,6 +1,6 @@
 # Änderungen
 
-## 0.5.0 – in Arbeit
+## 0.5.0 – 2026-12-14
 
 Enthält auch die noch nicht ausgelieferten Punkte von 0.4.1 (unten).
 
