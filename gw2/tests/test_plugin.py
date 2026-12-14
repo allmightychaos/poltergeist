@@ -38,29 +38,58 @@ class Matching(unittest.TestCase):
 
 
 class Ablauf(unittest.TestCase):
-    """run_sequence mit gemockten Bildschirm-/Klick-/Prozessfunktionen: prüft nur die Ablauflogik."""
+    """run_sequence mit gemockten Bildschirm-/Klick-/Prozessfunktionen und falscher Uhr: prüft nur die Ablauflogik."""
 
-    def run_seq(self, scans, running=False, **cfg):
-        c = {**g.DEFAULTS, "login_timeout": 5, "play_timeout": 5, **cfg}
-        seq, clicks, started = iter(scans), [], []
-        with mock.patch.object(g, "gw2_running", lambda: running), \
+    def run_seq(self, scans, running=False, mouse=None, closed_after=None, **cfg):
+        """scans: Liste (je Scan ein Eintrag; der letzte bleibt stehen) oder Funktion Zeit -> Scan.
+        mouse: Funktion (Zeit, Klickzahl) -> Position, Standard: Maus bleibt, wo geklickt wurde.
+        closed_after: Zeit in s, ab der Gw2-64.exe nicht mehr läuft."""
+        c = {**g.DEFAULTS, "login_timeout": 5, "play_timeout": 300, **cfg}
+        clock, clicks, started, calls = [0.0], [], [], [0]
+        last = [None]
+        mouse = mouse or (lambda t, n: last[0])
+
+        def scan(u, t):
+            if callable(scans):
+                return scans(clock[0])
+            i = min(calls[0], len(scans) - 1)
+            calls[0] += 1
+            return scans[i]
+
+        def click(u, x, y, log=None):
+            clicks.append((x, y))
+            last[0] = (x, y)
+
+        def alive():
+            if not started:
+                return running
+            return closed_after is None or clock[0] < closed_after
+
+        def sleep(s):
+            clock[0] += s
+
+        with mock.patch.object(g, "gw2_running", alive), \
                 mock.patch.object(g, "_user32", lambda: None), \
                 mock.patch.object(g, "focus_gw2", lambda u, log: None), \
                 mock.patch.object(g, "_templates", lambda cfg: {"login": 1, "play": 2}), \
-                mock.patch.object(g, "scan", lambda u, t: next(seq)), \
-                mock.patch.object(g, "click", lambda u, x, y, log=None: clicks.append((x, y))), \
+                mock.patch.object(g, "scan", scan), mock.patch.object(g, "click", click), \
+                mock.patch.object(g, "cursor_pos", lambda u: mouse(clock[0], len(clicks))), \
+                mock.patch.object(g, "_now", lambda: clock[0]), \
                 mock.patch.object(g.subprocess, "Popen", lambda *a, **k: started.append(a)), \
-                mock.patch.object(g.time, "sleep", lambda s: None):
-            return g.run_sequence(c, lambda m: None), clicks, started
+                mock.patch.object(g.time, "sleep", sleep):
+            res = g.run_sequence(c, lambda m: None)
+        return res, clicks, started
+
+    NONE, LOGIN, PLAY = (0.1, None), (1.0, (10, 20)), (1.0, (30, 40))
 
     def test_login_dann_spielen(self):
-        none, login, play = (0.1, None), (1.0, (10, 20)), (1.0, (30, 40))
-        res, clicks, started = self.run_seq([{"login": login, "play": none}, {"login": none, "play": none}, {"login": none, "play": play}])
+        n, l, p = self.NONE, self.LOGIN, self.PLAY
+        res, clicks, started = self.run_seq([{"login": l, "play": n}, {"login": n, "play": n}, {"login": n, "play": p}])
         self.assertEqual((res, clicks, len(started)), ("ok", [(10, 20), (30, 40)], 1))
 
     def test_spielen_direkt_ohne_login_klick(self):
-        none, play = (0.1, None), (1.0, (30, 40))
-        res, clicks, _ = self.run_seq([{"login": none, "play": play}, {"login": none, "play": play}])
+        n, p = self.NONE, self.PLAY
+        res, clicks, _ = self.run_seq([{"login": n, "play": p}])
         self.assertEqual((res, clicks), ("ok", [(30, 40)]))
 
     def test_laeuft_schon_startet_und_klickt_nichts(self):
@@ -68,8 +97,25 @@ class Ablauf(unittest.TestCase):
         self.assertEqual((res, clicks, started), ("already-running", [], []))
 
     def test_timeout_ohne_buttons(self):
-        res, clicks, _ = self.run_seq([], login_timeout=0)
+        res, clicks, _ = self.run_seq([{"login": self.NONE, "play": self.NONE}], login_timeout=0)
         self.assertEqual((res, clicks), ("timeout-login", []))
+
+    def test_login_schlaegt_fehl_genau_zwei_klicks_dann_ende(self):
+        res, clicks, _ = self.run_seq([{"login": self.LOGIN, "play": self.NONE}])
+        self.assertEqual((res, clicks), ("login-failed", [(10, 20), (10, 20)]))
+
+    def test_maus_bewegt_kein_zweiter_klick(self):
+        res, clicks, _ = self.run_seq([{"login": self.LOGIN, "play": self.NONE}], mouse=lambda t, n: (10, 20) if t < 10 else (500, 500))
+        self.assertEqual((res, clicks), ("user-active", [(10, 20)]))
+
+    def test_spiel_beendet(self):
+        res, clicks, _ = self.run_seq([{"login": self.LOGIN, "play": self.NONE}], closed_after=8)
+        self.assertEqual((res, clicks), ("closed", [(10, 20)]))
+
+    def test_anmelden_weg_und_spielen_erst_nach_langem_update(self):
+        n, l, p = self.NONE, self.LOGIN, self.PLAY
+        res, clicks, _ = self.run_seq(lambda t: {"login": l, "play": n} if t < 6 else {"login": n, "play": p if t > 120 else n})
+        self.assertEqual((res, clicks), ("ok", [(10, 20), (30, 40)]))
 
 
 class PluginForm(unittest.TestCase):

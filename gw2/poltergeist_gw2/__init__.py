@@ -22,6 +22,7 @@ DEFAULTS = {
 SCALES = (0.8, 0.9, 1.0, 1.1, 1.25, 1.5)   # deckt Windows-Skalierung/Launcher-Größe ab
 POLL = 1.0
 SETTLE = 1.5
+LOGIN_WAIT = 20   # Sekunden Wartezeit nach einem Klick auf "Anmelden", bevor erneut geklickt/aufgegeben wird
 
 
 def gw2_running():
@@ -148,13 +149,28 @@ def click(user32, x, y, log=None):
     return True
 
 
+def cursor_pos(user32):
+    from ctypes import wintypes
+    pt = wintypes.POINT()
+    return (pt.x, pt.y) if user32.GetCursorPos(ctypes.byref(pt)) else None
+
+
+def _same(a, b):
+    """Maus (fast) an derselben Stelle? Unbekannte Position gilt als bewegt."""
+    return a is not None and b is not None and abs(a[0] - b[0]) <= 3 and abs(a[1] - b[1]) <= 3
+
+
+def _now():
+    return time.time()
+
+
 def _templates(cfg):
     d = Path(cfg["images_dir"])
     return {"login": load_template(d / "anmelden-gw2.jpg"), "play": load_template(d / "spielen-gw2.jpg")}
 
 
 def run_sequence(cfg, log):
-    """-> "ok" | "already-running" | "timeout-login" | "timeout-play" """
+    """-> "ok" | "already-running" | "timeout-login" | Ergebnis von wait_play"""
     user32 = _user32()
     thr = cfg["threshold"]
     tpl = _templates(cfg)
@@ -192,19 +208,46 @@ def run_sequence(cfg, log):
     time.sleep(SETTLE)
 
     # Phase 2: auf "Spielen" warten und klicken
-    deadline = time.time() + cfg["play_timeout"]
-    while time.time() < deadline:
-        focus_gw2(user32, log)
+    return wait_play(user32, cfg, log, tpl, stage)
+
+
+def wait_play(user32, cfg, log, tpl, stage):
+    """Phase 2. "Anmelden" wird höchstens zweimal geklickt, danach je 20 s Wartezeit. Das Fenster steht nach dem
+    Klick schon vorn: kein focus_gw2, solange "Anmelden" sichtbar ist oder die Maus bewegt wurde (Nutzer am PC).
+    -> "ok" | "timeout-play" | "closed" | "user-active" | "login-failed" """
+    thr = cfg["threshold"]
+    clicks = 1 if stage == "login" else 0
+    mouse = cursor_pos(user32)   # hier haben wir die Maus nach dem Klick zurückgelassen
+    attempt_end = _now() + LOGIN_WAIT
+    deadline = _now() + cfg["play_timeout"]
+    login_visible = clicks > 0
+    while _now() < deadline:
+        if not gw2_running():
+            log("Gw2-64.exe wurde beendet -> Abbruch")
+            return "closed"
+        moved = not _same(cursor_pos(user32), mouse)
+        if not moved and not login_visible:
+            focus_gw2(user32, log)
         time.sleep(0.3)
         r = scan(user32, tpl)
         if r["play"][0] >= thr:
             log(f"Spielen gefunden (score {r['play'][0]:.2f}) -> klicke")
             click(user32, *r["play"][1], log=log)
             return "ok"
-        if r["login"][0] >= thr and stage == "login":
-            log("Anmelden noch sichtbar -> erneut klicken")
+        login_visible = stage == "login" and r["login"][0] >= thr
+        if login_visible and _now() >= attempt_end:
+            if clicks >= 2:
+                log("Anmeldung fehlgeschlagen: Im Launcher ist kein Passwort gespeichert oder es wurde abgelehnt. "
+                    "Melde dich einmal im Launcher selbst an (Passwort speichern lassen).")
+                return "login-failed"
+            if moved:
+                log("Maus wurde bewegt -> du bist am PC, kein weiterer Klick auf Anmelden")
+                return "user-active"
+            log("Anmelden noch sichtbar -> klicke noch einmal")
             click(user32, *r["login"][1], log=log)
-            time.sleep(SETTLE)
+            clicks += 1
+            mouse = cursor_pos(user32)
+            attempt_end = _now() + LOGIN_WAIT
         time.sleep(POLL)
     log("TIMEOUT: Spielen nicht gefunden")
     return "timeout-play"
