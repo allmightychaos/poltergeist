@@ -2,7 +2,8 @@
 
 # Poltergeist
 
-Kleines Windows-Programm, über das Home Assistant (HA) einen PC bedient: einschalten lassen, entsperren, Spiel starten, herunterfahren.
+Kleines Windows-Programm, über das Home Assistant (HA) einen PC bedient: entsperren, Spiel starten, Energieplan wechseln, herunterfahren.
+Einschalten muss den PC weiterhin HA selbst (Wake-on-LAN oder Strom).
 Der Kern kann selbst nichts, alle Funktionen kommen als Add-ons. Poltergeist ist nativ in C++ geschrieben (eine exe, im Leerlauf rund 7 MB RAM
 für Host und Tray zusammen, 0 % CPU). Das Projekt hieß vorher Poltergeist.
 
@@ -67,7 +68,7 @@ Die Releases entstehen bisher aus lokalen Builds, nicht aus einer CI.
 ## Stand (2026-12-13, Version 0.2.0)
 
 Auf dem Windows-PC des Nutzers bestätigt (native Fassung):
-- Installation über das Setup, Add-ons über das Tray, Umzug von Poltergeist zu Poltergeist
+- Installation und Aktualisieren über das Setup, Add-ons über das Tray, Umzug von Poltergeist zu Poltergeist
 - Entsperren mit echter PIN auf dem Sperrbildschirm, PIN hinterlegen über das Tray mit Adminrechten
 - Start von Guild Wars 2 über den HA-Button
 - Verbrauch: Host und Tray zusammen 7,0 bis 7,5 MB RAM, im Leerlauf 0 ms CPU
@@ -75,7 +76,8 @@ Auf dem Windows-PC des Nutzers bestätigt (native Fassung):
 Noch nicht auf einem echten PC geprüft:
 - `power` (Herunterfahren, Energiesparmodus, Abmelden) und `powerplan` mit der nativen Fassung
 - Neustart, Start aus Standby (WoL) und aus dem Herunterfahren (Strom), jeweils bis zum Spielstart
-- Deinstallation und Aktualisieren über das Setup
+- Deinstallation
+- der Menüpunkt "PIN ändern…" in der installierten Fassung
 - Entsperren aus Kaltstart, Standby und bei ausgeschaltetem Monitor
 - die HA-Skripte beim Antworten auf HTTP 403/429 (`rest_command` mit `response_variable`)
 
