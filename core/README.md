@@ -57,7 +57,7 @@ Alle Aufrufe brauchen den Header `X-Token`. Die Strecke HA → PC ist unverschl�
 | Endpunkt | Antwort |
 |---|---|
 | `GET /status` | `{"plugins": {"unlock": {"enabled", "locked"}, …}, "busy": [], "info": "…"}`; `info`: 16 Hex-Zeichen, Prüfsumme der Add-on-Beschreibung (wie in `/info`, ohne `enabled` und MACs) und der Version. Ändert sie sich, holt Home Assistant `/info` neu. |
-| `GET /info` | Beschreibung für Home Assistant (startet keinen Add-on-Prozess): `{"id", "name", "version", "mac": [..], "addons": [{"name", "title", "enabled", "actions": [{"name", "title", "icon", "auth"}], "sensors": [{"key", "title", "icon"}], "selects": [{"title", "icon", "action", "arg", "options", "value"}]}]}`. `id`: die ersten 32 Hex-Zeichen von sha256("poltergeist" + MachineGuid) (`HKLM\SOFTWARE\Microsoft\Cryptography`; ist sie nicht lesbar, der Computername). Sie steht nicht in `config.json` und bleibt bei Neuinstallation und neuem Token gleich. `name`: Computername. `mac`: aktive Ethernet-/WLAN-Karten mit IPv4-Gateway oder LAN-Adresse, klein mit Doppelpunkten; virtuelle (VPN, Hyper-V, VMware …) werden am Namen aussortiert. `icon`, `auth` (nur `challenge`), `sensors` und `selects` stehen nur, wenn vorhanden. Ein Manifest, in dem keine Aktion einen `title` hat, ist von vor 0.4: `/info` listet das Add-on mit leeren `actions` (nach dem Aktualisieren des Add-ons ändert sich die Prüfsumme, Home Assistant holt es neu). |
+| `GET /info` | Beschreibung für Home Assistant (startet keinen Add-on-Prozess): `{"id", "name", "version", "mac": [..], "addons": [{"name", "title", "title_en", "enabled", "actions": [{"name", "title", "title_en", "icon", "auth"}], "sensors": [{"key", "title", "title_en", "icon"}], "selects": [{"title", "title_en", "icon", "action", "arg", "options", "value"}]}]}`. `id`: die ersten 32 Hex-Zeichen von sha256("poltergeist" + MachineGuid) (`HKLM\SOFTWARE\Microsoft\Cryptography`; ist sie nicht lesbar, der Computername). Sie steht nicht in `config.json` und bleibt bei Neuinstallation und neuem Token gleich. `name`: Computername. `mac`: aktive Ethernet-/WLAN-Karten mit IPv4-Gateway oder LAN-Adresse, klein mit Doppelpunkten; virtuelle (VPN, Hyper-V, VMware …) werden am Namen aussortiert. `title_en`, `icon`, `auth` (nur `challenge`), `sensors` und `selects` stehen nur, wenn vorhanden. Ein Manifest, in dem keine Aktion einen `title` hat, ist von vor 0.4: `/info` listet das Add-on mit leeren `actions` (nach dem Aktualisieren des Add-ons ändert sich die Prüfsumme, Home Assistant holt es neu). |
 | `GET /challenge` | `{"nonce": ".."}`, gilt einmal und 30 s; eine neue ersetzt die alte |
 | `POST /<add-on>/<aktion>` | Antwort des Add-ons; in der Benutzersitzung `202 started` / `200 busy`; sonst `403`, `404`, `429` |
 
@@ -73,12 +73,13 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
 ```json
 {
   "title": "Beispiel",
+  "title_en": "Example",
   "exe": "beispiel.exe",
   "defaults": {"enabled": true, "farbe": "rot"},
-  "actions": {"los": {"auth": "token", "run_as": "system", "rate_limit": 0, "title": "Los", "icon": "mdi:play"}, "pruefen": {"hidden": true}},
+  "actions": {"los": {"auth": "token", "run_as": "system", "rate_limit": 0, "title": "Los", "title_en": "Go", "icon": "mdi:play"}, "pruefen": {"hidden": true}},
   "status": {"laeuft": {"process": "notepad.exe"}},
-  "sensors": {"laeuft": {"title": "Läuft", "icon": "mdi:check"}},
-  "selects": [{"title": "Plan", "icon": "mdi:menu", "action": "setzen", "arg": "plan", "options": "plaene", "value": "aktiv"}],
+  "sensors": {"laeuft": {"title": "Läuft", "title_en": "Running", "icon": "mdi:check"}},
+  "selects": [{"title": "Plan", "title_en": "Plan", "icon": "mdi:menu", "action": "setzen", "arg": "plan", "options": "plaene", "value": "aktiv"}],
   "status_command": false,
   "settings": [
     {"key": "farbe", "label": "Farbe"},
@@ -92,7 +93,7 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
   Token und Geheimnis bekommt ein Add-on nie.
 - Antwort: erste Zeile auf stdout `<HTTP-Code> <JSON>`, z. B. `202 {"status": "started"}`. Danach darf es weiterarbeiten; weitere Zeilen landen im Log.
 - `auth`: `token` oder `challenge`. `run_as`: `system` oder `user` (Sitzung des Benutzers; keine stdout-Antwort, Log über `SET_LOG_FILE`).
-- Für `GET /info` (nur diese Felder, nie `defaults` oder Einstellungswerte): je Aktion `title` (sonst der Name), `icon` (mdi:…) und `hidden: true`
+- Für `GET /info` (nur diese Felder, nie `defaults` oder Einstellungswerte): `title_en` (optional, englischer Titel; neben jedem `title` erlaubt, am Add-on, an Aktionen, Anzeigen und Auswahlen; die HA-Integration zeigt ihn, wenn Home Assistant nicht auf Deutsch läuft, sonst `title`; gehört zur Prüfsumme), je Aktion `title` (sonst der Name), `icon` (mdi:…) und `hidden: true`
   (Aktion fehlt in `/info`, bleibt aber aufrufbar, z. B. `diag`); `sensors` (Objekt: Status-Feld → `title`, `icon`) macht aus Ja/Nein-Feldern von `/status` Anzeigen;
   `selects` (Liste) beschreibt eine Auswahl: `action` ist die Aktion, `arg` das Body-Feld mit der gewählten Kennung, `options` das Feld in `/status` mit der Liste
   `[{"id", "name"}]` und `value` das Feld mit der aktiven Kennung (z. B. `powerplan`: `plans` und `active`). Ein Add-on mit ungültigem Manifest (kein gültiges

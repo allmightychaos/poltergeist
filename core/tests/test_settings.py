@@ -174,7 +174,7 @@ class Settings(unittest.TestCase):
             return p, None
         for _ in range(100):
             for w, c in top_windows(p.pid):
-                if c == "Poltergeist.Settings" and u.IsWindowVisible(w) and IDCANCEL in children(w):
+                if c == "Poltergeist.Settings" and u.IsWindowVisible(w) and IDCANCEL in children(w) and focus_of(tid_of(w)):   # erst mit Fokus ist es bedienbar
                     return p, w
             time.sleep(0.1)
         self.fail("kein Fenster")
@@ -198,8 +198,9 @@ class Settings(unittest.TestCase):
         found = []
         self.assertTrue(self.wait_for(lambda: found.extend(w for w, c in top_windows(p.pid) if c == "#32770") or found), "keine Meldung")
         w = found[0]
-        t = [text(c) for i, c in children(w).items() if i == 0xFFFF]
-        return w, t[0] if t else ""
+        t = []   # der Text entsteht kurz nach dem Fenster
+        self.assertTrue(self.wait_for(lambda: t.extend(filter(None, (text(c) for i, c in children(w).items() if i == 0xFFFF))) or t), "Meldung ohne Text")
+        return w, t[0]
 
     def close_box(self, w, button=IDCANCEL):   # der einzige Knopf einer OK-Meldung hat die Kennung IDCANCEL
         self.assertTrue(self.wait_for(lambda: button in children(w)))
@@ -482,7 +483,7 @@ class Settings(unittest.TestCase):
         p, w = self.launch()
         c = children(w)
         tid = tid_of(w)
-        self.assertEqual(focus_of(tid), c[IP])
+        self.assertTrue(self.wait_for(lambda: focus_of(tid) == c[IP]))   # der Fokus kommt kurz nach dem Anzeigen
         order = [IP, box(0), box(0, 1), box(0, 2), box(0, 3), box(0, 4), box(0, 5), box(0, 5) + 50, box(2), OPEN, IDOK, IDCANCEL, IP]
         for want in order[1:]:   # box(1) ist abgeschaltet und wird übersprungen
             u.PostMessageW(focus_of(tid), WM_KEYDOWN, VK_TAB, 0)   # Tab gilt ab dem Fenster der Nachricht

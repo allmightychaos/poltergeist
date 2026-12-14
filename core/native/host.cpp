@@ -1,7 +1,7 @@
 // Host: HTTP über http.sys, Token, Challenge-Response, Rate-Limit, Add-ons. Wartet blockierend, kein Polling.
 //   GET  /status              {"plugins": {name: {"enabled": .., ...}}, "busy": [..], "info": "<16 Hex>"}
 //                             info: Prüfsumme von Add-on-Beschreibung und Version; ändert sie sich, holt Home Assistant /info neu
-//   GET  /info                {"id", "name", "version", "mac": [..], "addons": [{"name", "title", "enabled", "actions", "sensors", "selects"}]}
+//   GET  /info                {"id", "name", "version", "mac": [..], "addons": [{"name", "title", "title_en", "enabled", "actions", "sensors", "selects"}]}
 //                             Beschreibung für Home Assistant, startet keinen Add-on-Prozess. id: Hash der MachineGuid, nicht in der Config
 //   GET  /challenge           {"nonce": ".."}  einmalig, nonce_ttl Sekunden gültig, eine neue ersetzt die alte
 //   POST /<add-on>/<aktion>   Antwort des Add-ons; bei run_as "user" sofort 202 started / 200 busy
@@ -173,6 +173,7 @@ static Json describe(const std::vector<Addon>& addons) {
         Json o = Json::object(), acts = Json::array(), sensors = Json::array(), selects = Json::array();
         o["name"] = a.name;
         o["title"] = a.manifest.str("title", a.name);
+        put(o, a.manifest, "title_en");
         auto ac = a.manifest.find("actions");
         bool v04 = ac && std::any_of(ac->a.begin(), ac->a.end(), [](const Json& d) { return d.find("title"); });   // ohne Titel: Manifest vor 0.4
         if (ac && ac->type == Json::Obj && v04)
@@ -182,6 +183,7 @@ static Json describe(const std::vector<Addon>& addons) {
                 Json x = Json::object();
                 x["name"] = ac->k[i];
                 x["title"] = d.str("title", ac->k[i]);
+                put(x, d, "title_en");
                 put(x, d, "icon");
                 if (d.str("auth", "token") != "token") x["auth"] = "challenge";
                 acts.a.push_back(std::move(x));
@@ -191,6 +193,7 @@ static Json describe(const std::vector<Addon>& addons) {
                 Json x = Json::object();
                 x["key"] = m->k[i];
                 x["title"] = m->a[i].str("title", m->k[i]);
+                put(x, m->a[i], "title_en");
                 put(x, m->a[i], "icon");
                 sensors.a.push_back(std::move(x));
             }
@@ -198,6 +201,7 @@ static Json describe(const std::vector<Addon>& addons) {
             for (auto& d : m->a) {
                 Json x = Json::object();
                 put(x, d, "title");
+                put(x, d, "title_en");
                 put(x, d, "icon");
                 for (auto f : { "action", "arg", "options", "value" }) put(x, d, f);
                 if (x.find("action") && x.find("arg") && x.find("options") && x.find("value")) selects.a.push_back(std::move(x));

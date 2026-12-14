@@ -448,12 +448,12 @@ class Native(unittest.TestCase):
 
     def test_info(self):
         self.write_addon(self.addons / "zeig", {
-            "title": "Zeig", "exe": "fake.exe", "defaults": {"enabled": False, "geheim": "NICHT-ZEIGEN"}, "settings": [{"key": "x", "label": "NICHT-ZEIGEN"}],
+            "title": "Zeig", "title_en": "Show", "exe": "fake.exe", "defaults": {"enabled": False, "geheim": "NICHT-ZEIGEN"}, "settings": [{"key": "x", "label": "NICHT-ZEIGEN"}],
             "status_command": True, "setup": "NICHT-ZEIGEN",
-            "actions": {"an": {"title": "An", "icon": "mdi:power", "run_as": "user", "rate_limit": 5}, "tresor": {"auth": "challenge", "title": "Tresor"},
-                        "ohne": {}, "intern": {"hidden": True, "title": "Intern"}, "tippfehler": {"auth": "chalenge"}},
-            "sensors": {"offen": {"title": "Offen", "icon": "mdi:lock-open"}, "nur": {}},
-            "selects": [{"title": "Wahl", "icon": "mdi:menu", "action": "an", "arg": "was", "options": "liste", "value": "aktiv", "geheim": "NICHT-ZEIGEN"},
+            "actions": {"an": {"title": "An", "title_en": "On", "icon": "mdi:power", "run_as": "user", "rate_limit": 5}, "tresor": {"auth": "challenge", "title": "Tresor", "title_en": ""},
+                        "ohne": {"title_en": 5}, "intern": {"hidden": True, "title": "Intern", "title_en": "Internal"}, "tippfehler": {"auth": "chalenge"}},
+            "sensors": {"offen": {"title": "Offen", "title_en": "Open", "icon": "mdi:lock-open"}, "nur": {}},
+            "selects": [{"title": "Wahl", "title_en": "Choice", "icon": "mdi:menu", "action": "an", "arg": "was", "options": "liste", "value": "aktiv", "geheim": "NICHT-ZEIGEN"},
                         {"title": "ohne Felder", "action": "an"}]})
         self.write_addon(self.addons / "falsch", {"exe": "fake.exe", "actions": "nix", "sensors": [1], "selects": {"a": 1}})
         c = self.config()
@@ -464,7 +464,7 @@ class Native(unittest.TestCase):
         i = self.info()
         self.assertEqual(list(i), ["id", "name", "version", "mac", "addons"])
         self.assertTrue(re.fullmatch("[0-9a-f]{32}", i["id"]), i["id"])
-        self.assertEqual((i["name"], i["version"]), (os.environ["COMPUTERNAME"], "0.4.0"))
+        self.assertEqual((i["name"], i["version"]), (os.environ["COMPUTERNAME"], "0.4.1"))
         self.assertTrue(all(re.fullmatch("([0-9a-f]{2}:){5}[0-9a-f]{2}", m) for m in i["mac"]), i["mac"])
         self.assertEqual(i["id"], machine_id())
         self.assertNotIn("id", self.config())   # die Kennung kommt nicht aus der Config
@@ -475,13 +475,14 @@ class Native(unittest.TestCase):
         self.assertEqual((a["fake"]["enabled"], a["zeig"]["enabled"]), (True, False))
         self.assertEqual(a["falsch"], {"name": "falsch", "title": "falsch", "enabled": True, "actions": []})   # falsche Typen stören nicht
         z = a["zeig"]
+        self.assertEqual(z["title_en"], "Show")
         self.assertEqual(z["actions"], [
-            {"name": "an", "title": "An", "icon": "mdi:power"},
+            {"name": "an", "title": "An", "title_en": "On", "icon": "mdi:power"},
             {"name": "tresor", "title": "Tresor", "auth": "challenge"},
             {"name": "ohne", "title": "ohne"},
             {"name": "tippfehler", "title": "tippfehler", "auth": "challenge"}])
-        self.assertEqual(z["sensors"], [{"key": "offen", "title": "Offen", "icon": "mdi:lock-open"}, {"key": "nur", "title": "nur"}])
-        self.assertEqual(z["selects"], [{"title": "Wahl", "icon": "mdi:menu", "action": "an", "arg": "was", "options": "liste", "value": "aktiv"}])
+        self.assertEqual(z["sensors"], [{"key": "offen", "title": "Offen", "title_en": "Open", "icon": "mdi:lock-open"}, {"key": "nur", "title": "nur"}])
+        self.assertEqual(z["selects"], [{"title": "Wahl", "title_en": "Choice", "icon": "mdi:menu", "action": "an", "arg": "was", "options": "liste", "value": "aktiv"}])
         self.assertNotIn("NICHT-ZEIGEN", json.dumps(i))
         self.assertEqual(self.req("POST", "/zeig/intern")[0], 403)   # versteckt, aber nicht abgeschafft: hier "disabled"
         self.stop()
@@ -508,6 +509,9 @@ class Native(unittest.TestCase):
         self.assertNotEqual(second, first)
         (self.addons / "neu" / "addon.json").write_text(json.dumps({**MANIFEST, "title": "Neu2"}), encoding="utf-8")
         self.assertNotEqual(h(), second)
+        third = h()
+        (self.addons / "neu" / "addon.json").write_text(json.dumps({**MANIFEST, "title": "Neu2", "title_en": "New2"}), encoding="utf-8")
+        self.assertNotEqual(h(), third)   # auch der englische Titel gehört zur Prüfsumme
 
     def test_manifest_ohne_titel_ist_von_vor_0_4_und_hat_keine_aktionen_in_info(self):
         self.assertEqual({a["name"]: a["actions"] for a in self.info()["addons"]}, {"fake": []})   # MANIFEST: keine Aktion mit title
@@ -541,7 +545,7 @@ class Native(unittest.TestCase):
         c["plugins"]["power"] = {"enabled": True}
         self.config(c)
         lock = [x for a in self.info()["addons"] if a["name"] == "power" for x in a["actions"] if x["name"] == "lock"]
-        self.assertEqual(lock, [{"name": "lock", "title": "Sperren", "icon": "mdi:lock"}])
+        self.assertEqual(lock, [{"name": "lock", "title": "Sperren", "title_en": "Lock", "icon": "mdi:lock"}])
         self.assertEqual(self.req("POST", "/power/lock"), (202, {"status": "started"}))
         self.assertTrue(self.wait_for(lambda: "power/lock: beendet, Exit-Code 0" in self.log()), self.log())
 
