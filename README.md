@@ -34,7 +34,8 @@ Die Dateien stehen unter **Releases** des Repos: `Poltergeist-Setup.exe` und je 
 3. Tray-Symbol → "Token kopieren" und "Geheimnis kopieren" und beides in HA ablegen.
 4. Nur für `unlock`: Tray-Symbol → "Entsperren: PIN hinterlegen…". Das schaltet das Entsperren auch ein.
 
-Aktualisieren: neues Setup öffnen. Deinstallieren: Windows-Einstellungen → Apps.
+Einstellungen (HA-Adresse, Add-ons ein/aus, Werte je Add-on): Tray-Symbol → "Einstellungen…".
+Aktualisieren: neues Setup öffnen, die HA-Adresse bleibt erhalten. Deinstallieren: Windows-Einstellungen → Apps.
 
 Die exe ist **nicht signiert**. Windows SmartScreen kann warnen, und Virenschutz kann sie fälschlich melden (ein Scanner meldete einen
 frühen Build generisch). Der Quellcode liegt im Repo, bauen geht selbst (siehe unten).
@@ -62,10 +63,10 @@ Jeder Ordner ist eigenständig und soll später ein eigenes Repo werden ([`docs/
 
 Windows mit Visual Studio 2022 (C++). Kern: `core\build-native.ps1`, Add-ons: `build-addon.ps1` im jeweiligen Ordner (Ergebnis je eine Zip).
 `gw2` braucht zusätzlich Python mit PyInstaller. Die Build-Ausgabe liegt bewusst außerhalb des Repos (`%USERPROFILE%\poltergeist-build`).
-Tests: `py -m unittest tests.test_native` in `core\` (startet die gebaute exe auf localhost). Einzelheiten: [`core/README.md`](core/README.md).
+Tests: `py tests/unsichtbar.py -m unittest tests.test_native` in `core\` (startet die gebaute exe auf localhost, auf einem unsichtbaren Desktop). Einzelheiten: [`core/README.md`](core/README.md).
 Die Releases entstehen bisher aus lokalen Builds, nicht aus einer CI.
 
-## Stand (2026-12-13, Version 0.2.0)
+## Stand (2026-12-14, Version 0.3.0)
 
 Auf dem Windows-PC des Nutzers bestätigt (native Fassung):
 - Installation und Aktualisieren über das Setup, Add-ons über das Tray, Umzug von Poltergeist zu Poltergeist
@@ -78,6 +79,7 @@ Noch nicht auf einem echten PC geprüft:
 - Neustart, Start aus Standby (WoL) und aus dem Herunterfahren (Strom), jeweils bis zum Spielstart
 - Deinstallation
 - der Menüpunkt "PIN ändern…" in der installierten Fassung
+- neu in 0.3.0 (nur in Tests auf einem unsichtbaren Desktop geprüft): Einstellungsfenster, Setup merkt sich die HA-Adresse, auswählbarer Spielpfad für `gw2`
 - Entsperren aus Kaltstart, Standby und bei ausgeschaltetem Monitor
 - die HA-Skripte beim Antworten auf HTTP 403/429 (`rest_command` mit `response_variable`)
 
