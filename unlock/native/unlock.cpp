@@ -15,11 +15,11 @@
 int pin_dialog();
 
 // Exit-Codes des Helfers: Handles lassen sich nicht in eine andere Sitzung vererben, also meldet er sich so zurück
-enum { OK, NO_PIN_FILE, BAD_PIN, NO_DESKTOP, NO_WINLOGON, KEY_REJECTED };
+enum { OK, NO_PIN_FILE, BAD_PIN, NO_DESKTOP, NO_WINLOGON, KEY_REJECTED, DESKTOP_CHANGED };
 static const char* const TEXT[] = {
     "PIN getippt", "PIN-Datei nicht lesbar", "PIN enthält andere Zeichen als Ziffern, nichts getippt",
     "kein Zugriff auf den Eingabe-Desktop, nichts getippt", "kein Wechsel auf das PIN-Feld (Winlogon), nichts getippt",
-    "Taste abgewiesen, Abbruch" };
+    "Taste abgewiesen, Abbruch", "Eingabe-Desktop ist nicht mehr der Sperrbildschirm (von Hand entsperrt?), Abbruch" };
 
 static bool locked() {
     HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -59,17 +59,19 @@ static std::wstring attach_input_desktop() {
     return name;
 }
 
-static bool send_key(WORD vk) {
-    attach_input_desktop();
+// nur_winlogon: Ziffern und Enter nur tippen, solange der Eingabe-Desktop "Winlogon" ist (sonst landet die PIN in einem normalen Fenster)
+static int send_key(WORD vk, bool nur_winlogon = false) {
+    std::wstring d = attach_input_desktop();
+    if (nur_winlogon && _wcsicmp(d.c_str(), L"Winlogon")) return DESKTOP_CHANGED;
     INPUT i = {};
     i.type = INPUT_KEYBOARD;
     i.ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
     for (DWORD flags : { (DWORD)KEYEVENTF_SCANCODE, (DWORD)(KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP) }) {
         i.ki.dwFlags = flags;
-        if (SendInput(1, &i, sizeof i) != 1) return false;
+        if (SendInput(1, &i, sizeof i) != 1) return KEY_REJECTED;
         Sleep(30);
     }
-    return true;
+    return OK;
 }
 
 static int type_pin() {
@@ -93,10 +95,10 @@ static int type_pin() {
     if (!result) {
         Sleep(1000);          // PIN-Feld bekommt den Fokus
         for (DWORD i = 0; !result && i < len; i++) {
-            if (!send_key((WORD)pin[i])) result = KEY_REJECTED;
+            result = send_key((WORD)pin[i], true);
             Sleep(100);
         }
-        if (!result && !wcscmp(enter, L"true") && !send_key(VK_RETURN)) result = KEY_REJECTED;
+        if (!result && !wcscmp(enter, L"true")) result = send_key(VK_RETURN, true);
     }
     SecureZeroMemory(pin, sizeof pin);
     return result;
