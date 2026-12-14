@@ -26,7 +26,7 @@ HA ──HTTP/LAN──► Poltergeist.exe --host   (SYSTEM, Aufgabe "beim Syste
 
 1. `Poltergeist-Setup.exe` öffnen, lokale IP-Adresse von HA eingeben, "Installieren". Nur diese Adresse darf danach auf den Port.
 2. Tray-Symbol → "Add-on hinzufügen…" und die Zip-Dateien wählen, oder sie in den Add-on-Ordner kopieren. Kein Neustart nötig.
-3. Tray-Symbol → "Token kopieren" und "Geheimnis kopieren" für HA.
+3. Tray-Symbol → "Verbindungscode kopieren" (für die HA-Integration, siehe `../ha/`). Für YAML: Untermenü "Für YAML" → "Token kopieren" und "Geheimnis kopieren".
 4. Nur für `unlock`: Tray-Symbol → "Entsperren: PIN hinterlegen…". Das schaltet das Entsperren auch ein.
 
 **Beenden und Starten:** Tray-Symbol → "Poltergeist beenden" (Rückfrage, Windows-Abfrage) hält Aufgabe, Host, Add-ons und Tray an (das Tray beendet sich nur, wenn das
@@ -57,8 +57,12 @@ Alle Aufrufe brauchen den Header `X-Token`. Die Strecke HA → PC ist unverschl�
 | Endpunkt | Antwort |
 |---|---|
 | `GET /status` | `{"plugins": {"unlock": {"enabled", "locked"}, …}, "busy": []}` |
+| `GET /info` | Beschreibung für Home Assistant (startet keinen Add-on-Prozess): `{"id", "name", "version", "mac": [..], "addons": [{"name", "title", "enabled", "actions": [{"name", "title", "icon", "auth"}], "sensors": [{"key", "title", "icon"}], "selects": [{"title", "icon", "action", "arg", "options", "value"}]}]}`. `id`: 32 Hex-Zeichen, einmal erzeugt und als `id` in `config.json` gespeichert. `name`: Computername. `mac`: aktive Ethernet-/WLAN-Karten mit IPv4-Gateway oder LAN-Adresse, klein mit Doppelpunkten; virtuelle (VPN, Hyper-V, VMware …) werden am Namen aussortiert. `icon`, `auth` (nur `challenge`), `sensors` und `selects` stehen nur, wenn vorhanden. |
 | `GET /challenge` | `{"nonce": ".."}`, gilt einmal und 30 s; eine neue ersetzt die alte |
 | `POST /<add-on>/<aktion>` | Antwort des Add-ons; in der Benutzersitzung `202 started` / `200 busy`; sonst `403`, `404`, `429` |
+
+Fehler: falscher Token `403 {"error": "forbidden"}`; Add-on aus `403 {"error": "disabled"}`; falsche, fehlende oder abgelaufene Challenge-Antwort bei gültigem Token
+`403 {"error": "bad_response"}` (so kann Home Assistant ein geändertes Geheimnis erkennen); Rate-Limit `429 {"error": "rate_limited"}`.
 
 `POST /unlock` (= `/unlock/unlock`) verlangt im Body `{"response": sha256(secret + nonce)}` als Hex, höchstens ein Aufruf pro 60 s.
 
@@ -71,8 +75,10 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
   "title": "Beispiel",
   "exe": "beispiel.exe",
   "defaults": {"enabled": true, "farbe": "rot"},
-  "actions": {"los": {"auth": "token", "run_as": "system", "rate_limit": 0}},
+  "actions": {"los": {"auth": "token", "run_as": "system", "rate_limit": 0, "title": "Los", "icon": "mdi:play"}, "pruefen": {"hidden": true}},
   "status": {"laeuft": {"process": "notepad.exe"}},
+  "sensors": {"laeuft": {"title": "Läuft", "icon": "mdi:check"}},
+  "selects": [{"title": "Plan", "icon": "mdi:menu", "action": "setzen", "arg": "plan", "options": "plaene", "value": "aktiv"}],
   "status_command": false,
   "settings": [
     {"key": "farbe", "label": "Farbe"},
@@ -86,6 +92,11 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
   Token und Geheimnis bekommt ein Add-on nie.
 - Antwort: erste Zeile auf stdout `<HTTP-Code> <JSON>`, z. B. `202 {"status": "started"}`. Danach darf es weiterarbeiten; weitere Zeilen landen im Log.
 - `auth`: `token` oder `challenge`. `run_as`: `system` oder `user` (Sitzung des Benutzers; keine stdout-Antwort, Log über `SET_LOG_FILE`).
+- Für `GET /info` (nur diese Felder, nie `defaults` oder Einstellungswerte): je Aktion `title` (sonst der Name), `icon` (mdi:…) und `hidden: true`
+  (Aktion fehlt in `/info`, bleibt aber aufrufbar, z. B. `diag`); `sensors` (Objekt: Status-Feld → `title`, `icon`) macht aus Ja/Nein-Feldern von `/status` Anzeigen;
+  `selects` (Liste) beschreibt eine Auswahl: `action` ist die Aktion, `arg` das Body-Feld mit der gewählten Kennung, `options` das Feld in `/status` mit der Liste
+  `[{"id", "name"}]` und `value` das Feld mit der aktiven Kennung (z. B. `powerplan`: `plans` und `active`). Ein Add-on mit ungültigem Manifest (kein gültiges
+  JSON, ungültiges UTF-8) wird übersprungen und einmal im Log gemeldet.
 - `status` prüft, ob ein Programm läuft. Mit `status_command: true` liefert zusätzlich `beispiel.exe status` eigene Felder.
 - `"setup": "PIN hinterlegen…"` macht aus dem Add-on einen Menüpunkt im Tray. Er startet `beispiel.exe setup` mit Adminrechten und den
   `SET_`-Variablen; das Add-on zeigt sein eigenes Fenster. Exit-Code 0 schaltet es ein, 1 heißt abgebrochen. Übers Netz nicht erreichbar.
@@ -108,7 +119,7 @@ py tests/unsichtbar.py -m unittest tests.test_settings
 ```
 
 Der Build braucht Visual Studio 2022 mit C++ und landet in `%USERPROFILE%\poltergeist-build\native`. Die Tests starten die echte exe auf Port 8798
-(nur localhost). Add-ons: `build-addon.ps1` im jeweiligen Ordner. Icon: `native\icon\build_icon.py`.
+(nur localhost); `../ha/tests/test_e2e.py` startet sie zusätzlich als Host für die HA-Integration. Add-ons: `build-addon.ps1` im jeweiligen Ordner. Icon: `native\icon\build_icon.py`.
 `tests/unsichtbar.py` startet die Tests auf einem eigenen, unsichtbaren Windows-Desktop: Fenster, Meldungen und Fokus stören niemanden, der
 am PC arbeitet. Am Ende steht, wie viele Fenster trotzdem auf dem sichtbaren Desktop erschienen sind (soll 0 sein). Für `unlock`:
 `py ..\core\tests\unsichtbar.py -m unittest tests.test_pin_dialog` im Ordner `unlock`. Immer nur ein Lauf gleichzeitig.

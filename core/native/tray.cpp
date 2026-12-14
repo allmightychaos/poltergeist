@@ -3,11 +3,12 @@
 #include "app.h"
 #include <commdlg.h>
 #include <shellapi.h>
+#include <algorithm>
 #include <map>
 #include <set>
 #include <thread>
 
-enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, WM_RUNNING, WM_STOP_DONE, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_TOKEN, ID_SECRET, ID_SETTINGS, ID_EXIT, ID_START, ID_SETUP = 100 };
+enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, WM_RUNNING, WM_STOP_DONE, WM_COPY_DONE, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_CODE, ID_TOKEN, ID_SECRET, ID_SETTINGS, ID_EXIT, ID_START, ID_SETUP = 100 };
 static UINT g_taskbar_created;
 static NOTIFYICONDATAW g_icon = { sizeof g_icon };
 
@@ -72,6 +73,26 @@ static void start_stop(HWND w) {
     }).detach();
 }
 
+// "--copy code" mit Adminrechten starten; bei Erfolg (WM_COPY_DONE, wp = 0) sagt das Tray, wohin der Code gehört (den Code selbst zeigt es nie)
+static void start_copy_code(HWND w) {
+    std::wstring self = exe_path();
+    SHELLEXECUTEINFOW x = { sizeof x };
+    x.fMask = SEE_MASK_NOCLOSEPROCESS;
+    x.hwnd = w;
+    x.lpVerb = L"runas";
+    x.lpFile = self.c_str();
+    x.lpParameters = L"--copy code";
+    x.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&x) || !x.hProcess) return;   // Windows-Abfrage abgelehnt
+    std::thread([w, h = x.hProcess] {
+        DWORD code = 1;
+        WaitForSingleObject(h, INFINITE);
+        GetExitCodeProcess(h, &code);
+        CloseHandle(h);
+        PostMessageW(w, WM_COPY_DONE, code, 0);
+    }).detach();
+}
+
 // Das Tray läuft ohne Adminrechte und darf den Datenordner evtl. nicht lesen: Windows antwortet bei einer vorhandenen
 // Datei "Zugriff verweigert", bei einer fehlenden "nicht gefunden" (an diesem PC geprüft).
 static bool exists(const std::wstring& path) {
@@ -103,8 +124,11 @@ static void show_menu(HWND w) {
     AppendMenuW(m, 0, ID_ADD, L"Add-on hinzufügen…");
     AppendMenuW(m, 0, ID_FOLDER, L"Add-on-Ordner öffnen");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, 0, ID_TOKEN, L"Token kopieren");
-    AppendMenuW(m, 0, ID_SECRET, L"Geheimnis kopieren");
+    AppendMenuW(m, 0, ID_CODE, L"Verbindungscode kopieren");
+    HMENU yaml = CreatePopupMenu();   // wird mit m zerstört
+    AppendMenuW(yaml, 0, ID_TOKEN, L"Token kopieren");
+    AppendMenuW(yaml, 0, ID_SECRET, L"Geheimnis kopieren");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)yaml, L"Für YAML");
     AppendMenuW(m, 0, ID_SETTINGS, L"Einstellungen…");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, 0, running ? ID_EXIT : ID_START, running ? L"" APP_NAME L" beenden" : L"" APP_NAME L" starten");
@@ -116,6 +140,7 @@ static void show_menu(HWND w) {
     switch (id) {
     case ID_ADD: elevated(w, exe_path().c_str(), L"--add"); break;
     case ID_FOLDER: ShellExecuteW(w, L"explore", addons_dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
+    case ID_CODE: start_copy_code(w); break;
     case ID_TOKEN: elevated(w, exe_path().c_str(), L"--copy token"); break;
     case ID_SECRET: elevated(w, exe_path().c_str(), L"--copy secret"); break;
     case ID_SETTINGS: elevated(w, exe_path().c_str(), data_dir_custom() ? L"--settings --data \"" + data_dir() + L"\"" : L"--settings"); break;
@@ -140,6 +165,9 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_STOP_DONE:
         if (!wp) DestroyWindow(w);   // entfernt das Symbol und beendet das Tray
         else notify(APP_NAME, L"Konnte nicht beendet werden", NIIF_ERROR);
+        return 0;
+    case WM_COPY_DONE:
+        if (!wp) notify(APP_NAME, L"Verbindungscode kopiert. Füge ihn in Home Assistant ein: Integration Poltergeist, PC hinzufügen.", NIIF_INFO);
         return 0;
     case WM_SETUP_DONE: {   // 0 = eingerichtet, 1 = abgebrochen, sonst Fehler
         auto title = (std::wstring*)lp;
@@ -294,14 +322,34 @@ int add_addons_dialog() {
     return 0;   // das Auspacken übernimmt der Host
 }
 
+static std::string base64url(const std::string& in) {   // ohne Auffüllzeichen
+    static const char* const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::string out;
+    for (size_t i = 0; i < in.size(); i += 3) {
+        unsigned v = (unsigned char)in[i] << 16 | (i + 1 < in.size() ? (unsigned char)in[i + 1] << 8 : 0) | (i + 2 < in.size() ? (unsigned char)in[i + 2] : 0);
+        for (size_t j = 0; j < std::min<size_t>(4, in.size() - i + 1); j++) out += abc[v >> (18 - 6 * j) & 63];
+    }
+    return out;
+}
+
+// key "code": Verbindungscode für die Home-Assistant-Integration, "PG1." + base64url({"t": Token, "s": Geheimnis, "p": Port})
 int copy_secret(const std::string& key) {
     std::string text;
     Json c;
-    if (!read_file(data_dir() + L"\\config.json", text) || !Json::parse(text, c) || c.str(key).empty()) {
+    bool code = key == "code";
+    if (!read_file(data_dir() + L"\\config.json", text) || !Json::parse(text, c) || c.str(code ? "token" : key).empty() || (code && c.str("secret").empty())) {
         MessageBoxW(nullptr, L"Die Einstellungsdatei ist nicht lesbar.", APP_NAME, MB_ICONERROR);
         return 1;
     }
-    std::wstring v = widen(c.str(key));
+    std::string value = c.str(key);
+    if (code) {
+        Json j = Json::object();
+        j["t"] = c.str("token");
+        j["s"] = c.str("secret");
+        j["p"] = Json::number(c.num("port", 8766));
+        value = "PG1." + base64url(j.dump());
+    }
+    std::wstring v = widen(value);
     HWND w = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);
     if (!OpenClipboard(w)) return 1;
     EmptyClipboard();

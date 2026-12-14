@@ -5,6 +5,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -188,19 +189,20 @@ class Native(unittest.TestCase):
 
     def test_challenge(self):
         # geheim ist dem Test-Add-on unbekannt -> 500 heißt: es wurde gestartet, 403/429: abgewiesen
-        self.assertEqual(self.req("POST", "/fake/geheim", {"response": "x"})[0], 403)
+        self.assertEqual(self.req("POST", "/fake/geheim", {"response": "x"}), (403, {"error": "bad_response"}))   # Token stimmte, Antwort nicht
         self.assertEqual(self.req("POST", "/fake/geheim", self.answer())[0], 429)   # auch Fehlversuche zählen
         time.sleep(2.1)
         ans = self.answer()
         self.assertEqual(self.req("POST", "/fake/geheim", ans)[0], 500)
         time.sleep(2.1)
-        self.assertEqual(self.req("POST", "/fake/geheim", ans)[0], 403)             # Nonce nur einmal
-        self.assertEqual(self.req("POST", "/fake/tippfehler")[0], 403)              # unbekannte auth-Art nie offen
+        self.assertEqual(self.req("POST", "/fake/geheim", ans), (403, {"error": "bad_response"}))   # Nonce nur einmal
+        self.assertEqual(self.req("POST", "/fake/tippfehler"), (403, {"error": "bad_response"}))    # unbekannte auth-Art nie offen
+        self.assertEqual(self.req("POST", "/fake/geheim", ans, token="falsch"), (403, {"error": "forbidden"}))   # falscher Token bleibt forbidden
 
     def test_nonce_laeuft_ab_und_wird_ersetzt(self):
         alt = self.answer()
         self.answer()
-        self.assertEqual(self.req("POST", "/fake/geheim", alt)[0], 403)
+        self.assertEqual(self.req("POST", "/fake/geheim", alt), (403, {"error": "bad_response"}))
         self.config({**self.config(), "nonce_ttl": 1})
         self.req("GET", "/status")
         time.sleep(2.1)
@@ -219,6 +221,20 @@ class Native(unittest.TestCase):
         c["plugins"]["fake"]["enabled"] = False
         self.config(c, bom=True)
         self.assertEqual(self.req("POST", "/fake/echo"), (403, {"error": "disabled"}))
+
+    def test_ungueltiges_utf8_in_der_config_gilt_als_kaputt(self):
+        bad = b'{"host": "127.0.0.1", "port": %d, "token": "tok", "x": "\xff"}' % PORT
+        (self.data / "config.json").write_bytes(bad)
+        self.assertEqual(self.req("POST", "/fake/echo")[0], 200)   # letzte gültige Fassung gilt weiter
+        self.assertEqual((self.data / "config.json").read_bytes(), bad)
+        self.stop()
+        self.assertEqual(subprocess.run([str(EXE), "--host", "--data", str(self.data)], timeout=10).returncode, 2)
+        self.assertEqual((self.data / "config.json").read_bytes(), bad)
+
+    def test_ungueltiges_utf8_im_body_zaehlt_als_leer(self):
+        for raw in (b'{"x": "\xc3"}', b'{"x": "\xc0\x80"}', b'{"x": "\xed\xa0\x80"}', b'{"x": "\xf4\x90\x80\x80"}', b'{"x": "\xe4"}'):
+            self.assertEqual(self.req("POST", "/fake/echo", raw=raw)[1]["arg"], "-", raw)
+        self.assertEqual(self.req("POST", "/fake/echo", raw='{"x": "ä€😀"}'.encode())[1]["arg"], "ä€😀")
 
     def test_kaputte_config_bleibt_liegen(self):
         (self.data / "config.json").write_text("{kaputt")
@@ -327,7 +343,10 @@ class Native(unittest.TestCase):
             self.assertTrue(self.wait_for(lambda: not windows("#32768"), 10))
             return texts
 
-        self.assertIn("   Sperre: Hinterlegen…", menu_texts())
+        texts = menu_texts()
+        self.assertEqual(texts.index("Verbindungscode kopieren") + 1, texts.index("Für YAML"))   # Code zuerst, dann das Untermenü
+        self.assertNotIn("Token kopieren", texts)   # nur noch im Untermenü
+        self.assertIn("   Sperre: Hinterlegen…", texts)
         pin.write_bytes(b"x")
         self.assertIn("   Sperre: Ändern…", menu_texts())
         pin.unlink()
@@ -399,6 +418,87 @@ class Native(unittest.TestCase):
         self.assertEqual(self.config(), c)                        # sonst bleibt alles gleich
         self.assertEqual(self.req("POST", "/neu/setup")[0], 404)  # nicht über das Netz erreichbar
         self.assertEqual((run("fake"), run("gibtsnicht")), (2, 2))   # ohne "setup" bzw. unbekannt
+
+    def info(self):
+        code, i = self.req("GET", "/info")
+        self.assertEqual(code, 200)
+        return i
+
+    def test_info(self):
+        self.write_addon(self.addons / "zeig", {
+            "title": "Zeig", "exe": "fake.exe", "defaults": {"enabled": False, "geheim": "NICHT-ZEIGEN"}, "settings": [{"key": "x", "label": "NICHT-ZEIGEN"}],
+            "status_command": True, "setup": "NICHT-ZEIGEN",
+            "actions": {"an": {"title": "An", "icon": "mdi:power", "run_as": "user", "rate_limit": 5}, "tresor": {"auth": "challenge", "title": "Tresor"},
+                        "ohne": {}, "intern": {"hidden": True, "title": "Intern"}, "tippfehler": {"auth": "chalenge"}},
+            "sensors": {"offen": {"title": "Offen", "icon": "mdi:lock-open"}, "nur": {}},
+            "selects": [{"title": "Wahl", "icon": "mdi:menu", "action": "an", "arg": "was", "options": "liste", "value": "aktiv", "geheim": "NICHT-ZEIGEN"},
+                        {"title": "ohne Felder", "action": "an"}]})
+        self.write_addon(self.addons / "falsch", {"exe": "fake.exe", "actions": "nix", "sensors": [1], "selects": {"a": 1}})
+        c = self.config()
+        c["plugins"]["zeig"] = {**c["plugins"].get("zeig", {}), "enabled": False}
+        self.config(c)
+        self.assertEqual(self.req("GET", "/info", token=None)[0], 403)
+        self.assertEqual(self.req("GET", "/info", token="falsch"), (403, {"error": "forbidden"}))
+        i = self.info()
+        self.assertEqual(list(i), ["id", "name", "version", "mac", "addons"])
+        self.assertTrue(re.fullmatch("[0-9a-f]{32}", i["id"]), i["id"])
+        self.assertEqual((i["name"], i["version"]), (os.environ["COMPUTERNAME"], "0.4.0"))
+        self.assertTrue(all(re.fullmatch("([0-9a-f]{2}:){5}[0-9a-f]{2}", m) for m in i["mac"]), i["mac"])
+        self.assertEqual(i["id"], self.config()["id"])
+        names = [a["name"] for a in i["addons"]]
+        self.assertEqual(names, ["fake", "falsch", "zeig"])
+        a = {x["name"]: x for x in i["addons"]}
+        self.assertEqual(a["fake"]["title"], "fake")   # ohne title: der Name
+        self.assertEqual((a["fake"]["enabled"], a["zeig"]["enabled"]), (True, False))
+        self.assertEqual(a["falsch"], {"name": "falsch", "title": "falsch", "enabled": True, "actions": []})   # falsche Typen stören nicht
+        z = a["zeig"]
+        self.assertEqual(z["actions"], [
+            {"name": "an", "title": "An", "icon": "mdi:power"},
+            {"name": "tresor", "title": "Tresor", "auth": "challenge"},
+            {"name": "ohne", "title": "ohne"},
+            {"name": "tippfehler", "title": "tippfehler", "auth": "challenge"}])
+        self.assertEqual(z["sensors"], [{"key": "offen", "title": "Offen", "icon": "mdi:lock-open"}, {"key": "nur", "title": "nur"}])
+        self.assertEqual(z["selects"], [{"title": "Wahl", "icon": "mdi:menu", "action": "an", "arg": "was", "options": "liste", "value": "aktiv"}])
+        self.assertNotIn("NICHT-ZEIGEN", json.dumps(i))
+        self.assertEqual(self.req("POST", "/zeig/intern")[0], 403)   # versteckt, aber nicht abgeschafft: hier "disabled"
+        self.stop()
+        self.start()
+        self.assertEqual(self.info()["id"], i["id"])                  # die Kennung bleibt
+
+    def test_info_ohne_config_id_wird_ergaenzt_und_bleibt(self):
+        c = self.config()
+        c.pop("id", None)
+        self.config(c)
+        i = self.info()["id"]
+        self.assertEqual(self.config()["id"], i)
+
+    def test_kaputtes_manifest_wird_uebersprungen(self):
+        d = self.addons / "kaputt"
+        d.mkdir()
+        shutil.copy(self.fake, d)
+        for n, raw in enumerate((b'{"exe": "fake.exe", "title": "\xff"}', b'{"exe": ', b'{"exe": "fake.exe", "title": "\xc3\x28"}')):
+            (d / "addon.json").write_bytes(raw)
+            self.assertEqual([a["name"] for a in self.info()["addons"]], ["fake"], raw)
+            self.assertNotIn("kaputt", self.req("GET", "/status")[1]["plugins"])
+        self.assertEqual(self.log().count("addon.json von 'kaputt'"), 1)   # einmal gemeldet, nicht bei jeder Anfrage
+        (d / "addon.json").write_text(json.dumps(MANIFEST), encoding="utf-8")
+        self.assertEqual([a["name"] for a in self.info()["addons"]], ["fake", "kaputt"])
+
+    def test_power_lock_ist_gelistet_und_wird_mit_einer_attrappe_gestartet(self):   # das echte power.exe wird nie gestartet
+        manifest = Path(__file__).resolve().parents[2] / "power" / "addon.json"
+        if not manifest.exists():
+            self.skipTest("../power/addon.json fehlt")
+        d = self.addons / "power"
+        d.mkdir()
+        (d / "addon.json").write_bytes(manifest.read_bytes())
+        shutil.copy(self.fake, d / "power.exe")   # die Attrappe beendet sich bei "lock" sofort
+        c = self.config()
+        c["plugins"]["power"] = {"enabled": True}
+        self.config(c)
+        lock = [x for a in self.info()["addons"] if a["name"] == "power" for x in a["actions"] if x["name"] == "lock"]
+        self.assertEqual(lock, [{"name": "lock", "title": "Sperren", "icon": "mdi:lock"}])
+        self.assertEqual(self.req("POST", "/power/lock"), (202, {"status": "started"}))
+        self.assertTrue(self.wait_for(lambda: "power/lock: beendet, Exit-Code 0" in self.log()), self.log())
 
     def test_exe_nur_im_eigenen_ordner(self):
         self.write_addon(self.addons / "boese", {**MANIFEST, "exe": "..\\fake\\fake.exe"})

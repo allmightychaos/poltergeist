@@ -132,7 +132,7 @@ ADDONS = {
 
 
 def config():
-    return {"host": "127.0.0.1", "port": 8798, "token": "T0ken-XYZ", "secret": "S3cret-XYZ", "ha_ip": "192.168.1.10", "nonce_ttl": 30,
+    return {"host": "127.0.0.1", "port": 8798, "token": "T0ken-XYZ", "id": "0123456789abcdef0123456789abcdef", "secret": "S3cret-XYZ", "ha_ip": "192.168.1.10", "nonce_ttl": 30,
             "aliases": {"/unlock": "/unlock/unlock"}, "eigenes": 0.5, "unbekannt": [1, {"a": 2}],
             "plugins": {"aaa": {"enabled": True, "an": True, "text": "x", "num": 5, "dez": 0.5, "datei": "C:\\a.exe", "versteckt": "v", "frei": [1]},
                         "bbb": {"enabled": False, "pin_file": "PINDATEI"}, "ccc": {"enabled": False, "zahl": 3},

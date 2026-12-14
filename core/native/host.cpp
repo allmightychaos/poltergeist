@@ -1,5 +1,7 @@
 // Host: HTTP über http.sys, Token, Challenge-Response, Rate-Limit, Add-ons. Wartet blockierend, kein Polling.
 //   GET  /status              {"plugins": {name: {"enabled": .., ...}}, "busy": [..]}
+//   GET  /info                {"id", "name", "version", "mac": [..], "addons": [{"name", "title", "enabled", "actions", "sensors", "selects"}]}
+//                             Beschreibung für Home Assistant, startet keinen Add-on-Prozess
 //   GET  /challenge           {"nonce": ".."}  einmalig, nonce_ttl Sekunden gültig, eine neue ersetzt die alte
 //   POST /<add-on>/<aktion>   Antwort des Add-ons; bei run_as "user" sofort 202 started / 200 busy
 // Challenge-Antwort im Body: {"response": sha256(secret + nonce) als Hex}
@@ -7,6 +9,7 @@
 #include <ws2tcpip.h>
 #include <bcrypt.h>
 #include <http.h>
+#include <iphlpapi.h>
 #include <algorithm>
 #include <filesystem>
 #include <map>
@@ -70,6 +73,7 @@ static bool read_fill(const std::vector<Addon>& addons, Json& out, bool& changed
     def("port", Json::number(8766));
     if (c.str("token").empty()) c["token"] = random_hex();     // Header X-Token
     if (c.str("secret").empty()) c["secret"] = random_hex();   // Geheimnis der Challenge-Antwort, geht nie über die Leitung
+    if (c.str("id").empty()) c["id"] = random_hex();           // feste Kennung dieses PCs für Home Assistant
     def("nonce_ttl", Json::number(30));
     Json alias = Json::object();
     alias["/unlock"] = "/unlock/unlock";
@@ -167,6 +171,100 @@ static Reply status(const std::vector<Addon>& addons) {
     return r;
 }
 
+// MAC-Adressen der echten Netzwerkkarten: Ethernet oder WLAN, aktiv, mit IPv4-Gateway oder LAN-Adresse (10/8, 172.16/12, 192.168/16).
+// Virtuelle (VPN, Hyper-V, VMware ...) erkennt Windows nicht zuverlässig als solche: sie werden am Namen aussortiert.
+static Json macs() {
+    Json out = Json::array();
+    ULONG n = 16384;
+    std::vector<char> buf(n);
+    auto first = [&] { return (IP_ADAPTER_ADDRESSES*)buf.data(); };
+    ULONG flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    DWORD e = GetAdaptersAddresses(AF_INET, flags, nullptr, first(), &n);
+    if (e == ERROR_BUFFER_OVERFLOW) { buf.resize(n); e = GetAdaptersAddresses(AF_INET, flags, nullptr, first(), &n); }
+    if (e) return out;
+    static const wchar_t* const virt[] = { L"virtual", L"vethernet", L"vpn", L"tailscale", L"wireguard", L"zerotier", L"tap-", L"wintun", L"vmware",
+                                           L"hyper-v", L"loopback", L"bluetooth", L"npcap", L"miniport", L"teredo", L"pseudo" };
+    for (auto a = first(); a; a = a->Next) {
+        if ((a->IfType != IF_TYPE_ETHERNET_CSMACD && a->IfType != IF_TYPE_IEEE80211) || a->OperStatus != IfOperStatusUp || a->PhysicalAddressLength != 6) continue;
+        std::wstring name = std::wstring(a->Description ? a->Description : L"") + L"|" + (a->FriendlyName ? a->FriendlyName : L"");
+        for (auto& c : name) c = towlower(c);
+        bool skip = false, lan = a->FirstGatewayAddress != nullptr;
+        for (auto v : virt) skip = skip || name.find(v) != std::wstring::npos;
+        for (auto u = a->FirstUnicastAddress; u && !lan; u = u->Next) {
+            if (u->Address.lpSockaddr->sa_family != AF_INET) continue;
+            const unsigned char* ip = (const unsigned char*)&((sockaddr_in*)u->Address.lpSockaddr)->sin_addr;
+            lan = ip[0] == 10 || (ip[0] == 172 && (ip[1] & 0xF0) == 16) || (ip[0] == 192 && ip[1] == 168);
+        }
+        if (skip || !lan) continue;
+        std::string m = hex(a->PhysicalAddress, 6), s;
+        for (int i = 0; i < 6; i++) s += (i ? ":" : "") + m.substr(i * 2, 2);
+        if (std::none_of(out.a.begin(), out.a.end(), [&](const Json& j) { return j.s == s; })) out.a.push_back(s);
+    }
+    return out;
+}
+
+// Beschreibung für Home Assistant. Nur ausgewählte Felder der Manifeste (nie Standard- oder Einstellungswerte); versteckte Aktionen fehlen.
+// Ein ungültiges Manifest hat scan_addons() schon übersprungen; unerwartete Typen darin werden hier ignoriert.
+static void put(Json& to, const Json& from, const char* key) {
+    std::string v = from.str(key);
+    if (!v.empty()) to[key] = v;
+}
+static Reply info(const std::vector<Addon>& addons) {
+    Json list = Json::array();
+    for (auto& a : addons) {
+        Json o = Json::object(), acts = Json::array(), sensors = Json::array(), selects = Json::array();
+        o["name"] = a.name;
+        o["title"] = a.manifest.str("title", a.name);
+        {
+            Guard l(g_lock);
+            o["enabled"] = g_cfg["plugins"][a.name].flag("enabled", false);
+        }
+        if (auto m = a.manifest.find("actions"); m && m->type == Json::Obj)
+            for (size_t i = 0; i < m->k.size(); i++) {
+                const Json& d = m->a[i];
+                if (d.flag("hidden", false)) continue;
+                Json x = Json::object();
+                x["name"] = m->k[i];
+                x["title"] = d.str("title", m->k[i]);
+                put(x, d, "icon");
+                if (d.str("auth", "token") != "token") x["auth"] = "challenge";
+                acts.a.push_back(std::move(x));
+            }
+        if (auto m = a.manifest.find("sensors"); m && m->type == Json::Obj)
+            for (size_t i = 0; i < m->k.size(); i++) {
+                Json x = Json::object();
+                x["key"] = m->k[i];
+                x["title"] = m->a[i].str("title", m->k[i]);
+                put(x, m->a[i], "icon");
+                sensors.a.push_back(std::move(x));
+            }
+        if (auto m = a.manifest.find("selects"); m && m->type == Json::Arr)
+            for (auto& d : m->a) {
+                Json x = Json::object();
+                put(x, d, "title");
+                put(x, d, "icon");
+                for (auto f : { "action", "arg", "options", "value" }) put(x, d, f);
+                if (x.find("action") && x.find("arg") && x.find("options") && x.find("value")) selects.a.push_back(std::move(x));
+            }
+        o["actions"] = acts;
+        if (!sensors.a.empty()) o["sensors"] = sensors;
+        if (!selects.a.empty()) o["selects"] = selects;
+        list.a.push_back(std::move(o));
+    }
+    wchar_t pc[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD n = MAX_COMPUTERNAME_LENGTH + 1;
+    if (!GetComputerNameW(pc, &n)) n = 0;
+    Reply r;
+    r.code = 200;
+    Guard l(g_lock);
+    r.body["id"] = g_cfg.str("id");
+    r.body["name"] = narrow(std::wstring(pc, n));
+    r.body["version"] = APP_VERSION;
+    r.body["mac"] = macs();
+    r.body["addons"] = list;
+    return r;
+}
+
 static Reply action(const Addon& a, const std::string& name, const Json& body, const std::string& ip) {
     auto acts = a.manifest.find("actions");
     auto act = acts ? acts->find(name) : nullptr;
@@ -194,7 +292,7 @@ static Reply action(const Addon& a, const std::string& name, const Json& body, c
             g_nonce.clear();     // jede Nonce gilt genau einmal, auch bei falscher Antwort
             if (nonce.empty() || now > g_nonce_until || !same(body.str("response"), sha256(g_cfg.str("secret") + nonce))) {
                 log(ip + " " + key + " abgewiesen: Challenge-Antwort ungültig oder abgelaufen");
-                return error(403, "forbidden");
+                return error(403, "bad_response");   // der Token stimmte schon: so erkennt Home Assistant ein geändertes Geheimnis
             }
         }
         if (user && !g_busy.insert(key).second) return state(200, "busy");
@@ -257,6 +355,7 @@ static Reply handle(HANDLE q, const Request& rq) {   // der Token ist hier schon
         load_config(addons);
     }
     if (rq.verb == HttpVerbGET && rq.path == "/status") return status(addons);
+    if (rq.verb == HttpVerbGET && rq.path == "/info") return info(addons);
     size_t sep = rq.path.find('/', 1);
     if (rq.verb == HttpVerbPOST && sep != std::string::npos)
         for (auto& a : addons)

@@ -9,7 +9,7 @@
 //   --add                   Dateiauswahl, kopiert Add-ons in den Add-on-Ordner (Adminrechte)
 //   --settings [--data ORDNER]  Einstellungsfenster (Adminrechte)
 //   --setup ADD-ON          Add-on einrichten und einschalten (Adminrechte)
-//   --copy token|secret     Wert in die Zwischenablage (Adminrechte)
+//   --copy code|token|secret  Verbindungscode (PG1.…) bzw. Wert in die Zwischenablage (Adminrechte)
 #include "app.h"
 #include <shellapi.h>
 

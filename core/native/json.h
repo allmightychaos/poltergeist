@@ -1,4 +1,4 @@
-// Kleiner JSON-Leser/-Schreiber. Zahlen bleiben als Text erhalten, die Reihenfolge der Schlüssel auch.
+// Kleiner JSON-Leser/-Schreiber. Zahlen bleiben als Text erhalten, die Reihenfolge der Schlüssel auch. Ungültiges UTF-8 wird abgelehnt.
 #pragma once
 #include <cstdio>
 #include <cstdlib>
@@ -124,12 +124,25 @@ private:
             }
             o += (char)(0x80 | (c & 63));
         }
+        bool utf8_rest(unsigned char lead, std::string& o) {   // lead (>= 0x80) steht schon, die Folgebytes prüfen: keine kurzen Formen, keine Surrogate, höchstens U+10FFFF
+            int n = lead >= 0xC2 && lead <= 0xDF ? 1 : lead >= 0xE0 && lead <= 0xEF ? 2 : lead >= 0xF0 && lead <= 0xF4 ? 3 : 0;
+            if (!n || end - p < n) return false;
+            unsigned char c1 = (unsigned char)*p;
+            if ((lead == 0xE0 && c1 < 0xA0) || (lead == 0xED && c1 > 0x9F) || (lead == 0xF0 && c1 < 0x90) || (lead == 0xF4 && c1 > 0x8F)) return false;
+            o += (char)lead;
+            for (int i = 0; i < n; i++, p++) {
+                if (((unsigned char)*p & 0xC0) != 0x80) return false;
+                o += *p;
+            }
+            return true;
+        }
         bool text(std::string& o) {
             if (p >= end || *p++ != '"') return false;
             while (p < end) {
                 char c = *p++;
                 if (c == '"') return true;
                 if ((unsigned char)c < 0x20) return false;
+                if ((unsigned char)c >= 0x80) { if (!utf8_rest((unsigned char)c, o)) return false; continue; }
                 if (c != '\\') { o += c; continue; }
                 if (p >= end) return false;
                 switch (c = *p++) {

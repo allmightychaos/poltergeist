@@ -1,6 +1,7 @@
 #include "app.h"
 #include <algorithm>
 #include <mutex>
+#include <set>
 
 static std::wstring g_data, g_log;
 static std::mutex g_log_lock;
@@ -120,7 +121,16 @@ std::vector<Addon> scan_addons() {
         a.name = narrow(f.cFileName);
         a.dir = addons_dir() + L"\\" + f.cFileName;
         std::string text;
-        if (!simple_name(a.name) || !read_file(a.dir + L"\\addon.json", text) || !Json::parse(text, a.manifest)) continue;
+        if (!simple_name(a.name) || !read_file(a.dir + L"\\addon.json", text)) continue;
+        bool valid = Json::parse(text, a.manifest);
+        {   // ein kaputtes Manifest überspringt nur dieses Add-on; gemeldet wird es einmal, nicht bei jeder Anfrage
+            static std::set<std::string> broken;
+            static std::mutex broken_lock;
+            std::lock_guard<std::mutex> l(broken_lock);
+            if (valid) broken.erase(a.name);
+            else if (broken.insert(a.name).second) log("FEHLER: addon.json von '" + a.name + "' ist kein gültiges JSON (UTF-8), Add-on übersprungen");
+        }
+        if (!valid) continue;
         std::string exe = a.manifest.str("exe");
         if (exe.empty() || exe.find_first_of("\\/:\"") != std::string::npos) continue;   // nur eine exe im eigenen Ordner
         out.push_back(std::move(a));
