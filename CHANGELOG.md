@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.4.1 – in Arbeit
+
+- Manifest: optional `title_en` (englischer Titel) neben jedem `title`, das zu Home Assistant gelangt (Add-on, Aktionen, Anzeigen, Auswahlen). `GET /info` reicht es durch (nur Feld-Whitelist, leer oder kein Text wird ignoriert); es gehört zur Prüfsumme in `/status`. Ältere Hosts und Manifeste ohne `title_en` funktionieren weiter. `unlock`, `power`, `powerplan` und `gw2` haben englische Titel.
+- HA-Integration 0.1.0 (`ha/`): zeigt `title_en`, wenn die Sprache von Home Assistant nicht Deutsch ist, sonst `title`. Die Kennungen der Entitäten bleiben sprachunabhängig. Texte der Integration selbst in Deutsch und Englisch, Code und Tests auf Englisch, englische und deutsche README, GitHub-Workflow (hassfest, HACS, pytest).
+
 ## 0.4.0 – 2026-12-14
 
 - `GET /info` (mit Token) beschreibt den PC für die Home-Assistant-Integration: feste Kennung (Hash der Windows-MachineGuid, nicht in `config.json`; bleibt bei Neuinstallation und neuem Token gleich, bei unlesbarer MachineGuid gilt der Computername), Computername, Version, MAC-Adressen echter Netzwerkkarten und je Add-on Titel, `enabled`, Aktionen, Anzeigen und Auswahlen. Startet keinen Add-on-Prozess.
