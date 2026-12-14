@@ -8,6 +8,7 @@ ist noch keine der drei Aktionen auf dem PC getestet.
 | `POST /power/shutdown` | fährt herunter; `500` mit Windows-Code, wenn Windows ablehnt |
 | `POST /power/sleep` | Energiesparmodus (S3), ca. 2 s nach der Antwort; danach per WoL weckbar |
 | `POST /power/logoff` | meldet den angemeldeten Benutzer ab (antwortet sofort, Ergebnis steht in `logs\child.log`) |
+| `POST /power/lock` | sperrt den Bildschirm in der Sitzung des Benutzers (antwortet sofort; mit der echten `power.exe` noch nicht getestet) |
 
 | Einstellung | Standard | Bedeutung |
 |---|---|---|
@@ -33,6 +34,11 @@ rest_command:
       X-Token: !secret poltergeist_token
   poltergeist_logoff:
     url: "http://<PC-IP>:8766/power/logoff"
+    method: post
+    headers:
+      X-Token: !secret poltergeist_token
+  poltergeist_lock:
+    url: "http://<PC-IP>:8766/power/lock"
     method: post
     headers:
       X-Token: !secret poltergeist_token

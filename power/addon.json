@@ -6,5 +6,10 @@
     {"key": "force", "label": "Beim Herunterfahren und Abmelden offene Programme hart beenden"},
     {"key": "sleep_delay", "label": "Wartezeit vor dem Energiesparmodus (Sekunden)", "min": 0, "max": 60}
   ],
-  "actions": {"shutdown": {}, "sleep": {}, "logoff": {"run_as": "user"}}
+  "actions": {
+    "shutdown": {"title": "Herunterfahren", "icon": "mdi:power"},
+    "sleep": {"title": "Energiesparmodus", "icon": "mdi:power-sleep"},
+    "logoff": {"run_as": "user", "title": "Abmelden", "icon": "mdi:logout"},
+    "lock": {"run_as": "user", "title": "Sperren", "icon": "mdi:lock"}
+  }
 }

@@ -2,6 +2,7 @@
 //   power.exe shutdown   als SYSTEM, geht auch vor dem Login
 //   power.exe sleep      als SYSTEM, Standby (nicht Ruhezustand), Aufwecken per WoL bleibt erlaubt
 //   power.exe logoff     in der Sitzung des Benutzers, denn Windows meldet die eigene Sitzung ab
+//   power.exe lock       in der Sitzung des Benutzers, sperrt den Bildschirm
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <powrprof.h>
@@ -54,6 +55,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc == 2 && !wcscmp(argv[1], L"sleep")) return sleep();
     if (argc == 2 && !wcscmp(argv[1], L"logoff"))   // Exit-Code = Windows-Fehler, steht im Log des Kerns
         return ExitWindowsEx(EWX_LOGOFF | (setting(L"SET_FORCE") ? EWX_FORCE : 0), SHTDN_REASON_FLAG_PLANNED) ? 0 : (int)GetLastError();
+    if (argc == 2 && !wcscmp(argv[1], L"lock")) return LockWorkStation() ? 0 : (int)GetLastError();
     puts("404 {\"error\": \"not found\"}");
     return 1;
 }
