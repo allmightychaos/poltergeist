@@ -1,88 +1,108 @@
-<p align="center"><img src="core/native/icon/poltergeist.svg" alt="Poltergeist" width="96" height="96"></p>
+<div align="center">
+
+<img src="core/native/icon/poltergeist.svg" width="120" alt="Poltergeist ghost icon">
 
 # Poltergeist
 
-Kleines Windows-Programm, über das Home Assistant (HA) einen PC bedient: entsperren, Spiel starten, Energieplan wechseln, herunterfahren.
-Einschalten muss den PC weiterhin HA selbst (Wake-on-LAN oder Strom).
-Der Kern kann selbst nichts, alle Funktionen kommen als Add-ons. Poltergeist ist nativ in C++ geschrieben (eine exe, im Leerlauf rund 7 MB RAM
-für Host und Tray zusammen, 0 % CPU). Das Projekt hieß vorher Poltergeist.
+**A small native Windows program that lets Home Assistant operate your PC: unlock, lock, sleep, shut down, switch the power plan, start a game.**
 
-Beispiel für einen Ablauf, ausgelöst durch einen HA-Button:
+English · [Deutsch](README.de.md)
 
-```
-HA-Button → PC startet (WoL oder Strom) → Windows entsperren (PIN) → Guild Wars 2 starten
-```
+[![Release](https://img.shields.io/github/v/release/allmightychaos/poltergeist)](https://github.com/allmightychaos/poltergeist/releases)
+[![License: GPL-3.0](https://img.shields.io/github/license/allmightychaos/poltergeist)](LICENSE)
+[![Windows](https://img.shields.io/badge/Windows-0078D4?logo=windows&logoColor=white)](#quick-start)
+[![Home Assistant integration](https://img.shields.io/badge/Home%20Assistant-integration-18bcf2.svg)](https://github.com/allmightychaos/poltergeist-ha)
 
-Der PC bleibt sonst gesperrt: Es gibt kein Autologon, entsperrt wird nur auf HA-Befehl.
+</div>
+
+> [!NOTE]
+> The program (tray menu, setup) is **German only** so far. English is planned for 0.6, so this README gives the German labels with a translation. Tested on Windows 11.
+
+## Features
+
+- **Light on resources:** about 7 MB RAM and no measurable CPU while idle (host and tray together, measured on one PC). One exe of about 0.4 MB, written in C++.
+- **No cloud:** Home Assistant talks to the PC directly over your local network.
+- **Add-ons:** the core can do nothing by itself. Every function is an add-on (a zip) that you install from the tray, no restart needed.
+- **Unlock from the lock screen** with your Windows Hello PIN, which is stored encrypted and never leaves the PC.
+
+Powering the PC on stays the job of Home Assistant (Wake-on-LAN or a smart plug).
+
+## Quick start
+
+1. Download `Poltergeist-Setup.exe` and the add-on zips you want from [Releases](https://github.com/allmightychaos/poltergeist/releases). Open the setup.
+2. Enter the **local IP address of Home Assistant**, click "Installieren" ("Install") and confirm the Windows prompt. Only this address may reach the PC afterwards.
+3. Tray icon (ghost next to the clock) → **"Add-on hinzufügen…"** ("Add add-on") and pick the zips.
+4. Only for `unlock`: tray icon → **"Entsperren: PIN hinterlegen…"** ("Unlock: store PIN"). Real PINs are typed by you on your PC, nobody else sees them.
+5. Tray icon → **"Verbindungscode kopieren"** ("Copy connection code") and paste it into the [Home Assistant integration](https://github.com/allmightychaos/poltergeist-ha).
+
+Settings (HA address, add-ons on or off): tray icon → "Einstellungen…" ("Settings"). To update, run the new setup again, the HA address is kept.
 
 ## Add-ons
 
-| Add-on | Was es tut |
+| Add-on | What it does |
 |---|---|
-| `unlock` | Tippt die Windows-Hello-PIN auf den Sperrbildschirm. Standardmäßig aus; die PIN wird über das Tray hinterlegt und liegt nur verschlüsselt auf dem PC. |
-| `power` | Herunterfahren, Energiesparmodus (S3), Abmelden. |
-| `powerplan` | Windows-Energieplan umschalten (`high`, `balanced`, `saver`) und den aktiven Plan melden. |
-| `gw2` | Startet den Guild-Wars-2-Launcher und klickt per Bilderkennung "Anmelden" und "Spielen". Nur für den Nutzer des Projekts gedacht (Spielpfad und Bilder sind seine). |
+| [`unlock`](unlock/) | Types the Windows Hello PIN on the lock screen. Off by default; storing the PIN turns it on. |
+| [`power`](power/) | Lock, sleep (S3), shut down, log off. |
+| [`powerplan`](powerplan/) | Switch the Windows power plan (`high`, `balanced`, `saver`) and report the active one. |
+| [`gw2`](gw2/) | Starts the Guild Wars 2 launcher and clicks "Anmelden" ("Log in") and "Spielen" ("Play") by image recognition. It only operates the launcher, nothing inside the game. |
 
-## Herunterladen und installieren
+Not affiliated with Guild Wars 2 or ArenaNet.
 
-Die Dateien stehen unter **Releases** des Repos: `Poltergeist-Setup.exe` und je Add-on eine Zip (`unlock`, `power`, `powerplan`, `gw2`).
+![Poltergeist device in Home Assistant with buttons, a power plan select and indicators](https://raw.githubusercontent.com/allmightychaos/poltergeist-ha/main/docs/images/device.png)
 
-1. `Poltergeist-Setup.exe` öffnen, die lokale IP-Adresse von Home Assistant eingeben, "Installieren" und die Windows-Abfrage bestätigen.
-   Nur diese Adresse darf danach auf den Port 8766.
-2. Tray-Symbol → "Add-on hinzufügen…", die gewünschten Zip-Dateien wählen. Kein Neustart nötig.
-3. Tray-Symbol → "Verbindungscode kopieren" und in der HA-Integration einfügen (für YAML: Untermenü "Für YAML" → Token und Geheimnis).
-4. Nur für `unlock`: Tray-Symbol → "Entsperren: PIN hinterlegen…". Das schaltet das Entsperren auch ein.
+## Details
 
-Einstellungen (HA-Adresse, Add-ons ein/aus, Werte je Add-on): Tray-Symbol → "Einstellungen…".
-Aktualisieren: neues Setup öffnen, die HA-Adresse bleibt erhalten. Deinstallieren: Windows-Einstellungen → Apps.
+<details>
+<summary>Antivirus and SmartScreen</summary>
 
-Die exe ist **nicht signiert**. Windows SmartScreen kann warnen, und Virenschutz kann sie fälschlich melden (ein Scanner meldete einen
-frühen Build generisch). Der Quellcode liegt im Repo, bauen geht selbst (siehe unten).
+The exe is **not signed**, and it is a new, unknown program. Windows SmartScreen may warn, and a virus scanner may flag it by mistake (a scanner once flagged an early build with a generic detection). Such false alarms happen with small unsigned tools, but I cannot promise it will not happen to you.
 
-## Home Assistant
+If you decide to trust it, add an exception **only for the two files** `Poltergeist.exe` and `Poltergeist-Setup.exe`, and only if you trust where you got them. The source code is in this repository, so you can read it and build it yourself (see "Build it yourself" below) instead.
 
-HA ruft den PC per HTTP im LAN auf (`rest_command`), Header `X-Token`. Das Entsperren verlangt zusätzlich eine Challenge-Antwort, damit
-ein mitgelesener Aufruf wertlos ist. YAML für `secrets.yaml`, `configuration.yaml` und das Skript "Entsperren und Spiel starten", API und
-Add-on-Format stehen in [`core/README.md`](core/README.md). Die Schlüssel in HA heißen weiterhin `poltergeist_*`.
+</details>
 
-## Ordner
+<details>
+<summary>Security</summary>
 
-Jeder Ordner ist eigenständig und soll später ein eigenes Repo werden ([`docs/SPLIT-INTO-REPOS.md`](docs/SPLIT-INTO-REPOS.md)).
+> **Warning:** Add-ons that run as SYSTEM (`unlock` and others) have full rights on the PC. Install add-ons only from a source you trust. Never expose the port to the internet.
 
-| Ordner | Inhalt |
-|---|---|
-| [`core/`](core/) | Hauptprogramm `Poltergeist.exe` in C++: Host (HTTP-API, Auth, Add-ons), Tray, Setup, Icon. Enthält noch die abgelöste Python-Fassung. |
-| [`unlock/`](unlock/) | Add-on `unlock` (C++): Sperrbildschirm entsperren, PIN-Fenster. Dazu der Python-PoC und die ältere Python-Fassung. |
-| [`power/`](power/) | Add-on `power` (C++): Herunterfahren, Energiesparmodus, Abmelden. |
-| [`powerplan/`](powerplan/) | Add-on `powerplan` (C++): Energieplan umschalten. |
-| [`gw2/`](gw2/) | Add-on `gw2` (Python mit OpenCV, als eigene exe gepackt) und das ältere eigenständige Tray-Programm. |
-| [`docs/`](docs/) | Übergabe, Architektur, Aufteilung in Repos, Entwicklungs-PC. |
+- Every call needs a **token** (header `X-Token`). Unlocking additionally needs a **one-time challenge** (valid for 30 s), so a captured unlock call cannot be replayed. At most one unlock call per 60 s.
+- The firewall rule allows **only the one IP address** of Home Assistant on port 8766.
+- The connection is plain **HTTP inside your home network**, not encrypted. Someone who can read that traffic sees the token (but never the PIN or the secret for unlocking).
+- The PIN is encrypted with Windows DPAPI, readable only by SYSTEM and administrators, and **never goes over the network**. Only one PIN attempt per trigger, no retries (a wrong PIN counts for Windows Hello).
+- The host runs as SYSTEM from `C:\Program Files\Poltergeist`, which only administrators can change.
+- Kill switch: set `plugins.unlock.enabled` to `false` in `C:\ProgramData\Poltergeist\config.json`, or use "Poltergeist beenden" ("Quit Poltergeist") in the tray.
 
-## Bauen und testen
+</details>
 
-Windows mit Visual Studio 2022 (C++). Kern: `core\build-native.ps1`, Add-ons: `build-addon.ps1` im jeweiligen Ordner (Ergebnis je eine Zip).
-`gw2` braucht zusätzlich Python mit PyInstaller. Die Build-Ausgabe liegt bewusst außerhalb des Repos (`%USERPROFILE%\poltergeist-build`).
-Tests: `py tests/unsichtbar.py -m unittest tests.test_native` in `core\` (startet die gebaute exe auf localhost, auf einem unsichtbaren Desktop). Einzelheiten: [`core/README.md`](core/README.md).
-Die Releases entstehen bisher aus lokalen Builds, nicht aus einer CI.
+<details>
+<summary>Write your own add-on</summary>
 
-## Stand (2026-12-14, Version 0.3.0)
+An add-on is a folder with an `addon.json` and an exe (any language), shipped as a zip. The exe is called with the action name, answers with `<HTTP code> <JSON>` on its first stdout line, and gets its settings as environment variables. The full format is in [core/README.md](core/README.md#add-ons-schreiben) (German).
 
-Auf dem Windows-PC des Nutzers bestätigt (native Fassung):
-- Installation und Aktualisieren über das Setup, Add-ons über das Tray, Umzug von Poltergeist zu Poltergeist
-- Entsperren mit echter PIN auf dem Sperrbildschirm, PIN hinterlegen über das Tray mit Adminrechten
-- Start von Guild Wars 2 über den HA-Button
-- Verbrauch: Host und Tray zusammen 7,0 bis 7,5 MB RAM, im Leerlauf 0 ms CPU
+</details>
 
-Noch nicht auf einem echten PC geprüft:
-- `power` (Herunterfahren, Energiesparmodus, Abmelden) und `powerplan` mit der nativen Fassung
-- Neustart, Start aus Standby (WoL) und aus dem Herunterfahren (Strom), jeweils bis zum Spielstart
-- Deinstallation
-- der Menüpunkt "PIN ändern…" in der installierten Fassung
-- neu in 0.3.0 (nur in Tests auf einem unsichtbaren Desktop geprüft): Einstellungsfenster, Setup merkt sich die HA-Adresse, auswählbarer Spielpfad für `gw2`
-- Entsperren aus Kaltstart, Standby und bei ausgeschaltetem Monitor
-- die HA-Skripte beim Antworten auf HTTP 403/429 (`rest_command` mit `response_variable`)
+<details>
+<summary>Build it yourself</summary>
 
-Bekannte Grenzen: Die Strecke HA → PC ist unverschlüsseltes HTTP im LAN. `unlock` und alle Add-ons mit `run_as: system` haben volle Rechte
-auf dem PC, deshalb nur aus vertrauenswürdiger Quelle installieren. Offene Aufgaben: [`core/TASKS.md`](core/TASKS.md).
-Lizenz und englische Doku fehlen noch.
+Needs Windows with Visual Studio 2022 (C++). Core: `core\build-native.ps1`. Add-ons: `build-addon.ps1` in each add-on folder (result: one zip each). `gw2` also needs Python with PyInstaller. Output goes to `%USERPROFILE%\poltergeist-build`. More in [core/README.md](core/README.md).
+
+</details>
+
+<details>
+<summary>Uninstall</summary>
+
+Windows Settings → Apps → Poltergeist → Uninstall. It asks whether to also delete settings (token, secret, stored PIN, logs), which cannot be undone. It removes the scheduled task, the firewall rule and the Start menu entry.
+
+</details>
+
+## Problems?
+
+[Open an issue](https://github.com/allmightychaos/poltergeist/issues).
+
+> [!WARNING]
+> Never post your connection code, token or PIN in an issue, and keep them out of screenshots and logs.
+
+## License
+
+[GPL-3.0](LICENSE).
