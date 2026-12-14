@@ -14,12 +14,14 @@
 
 struct Sub { std::string ip, id; int port = 0; };
 
-static std::mutex g_m;
+static std::mutex g_m, g_wm;               // g_wm ordnet gleichzeitige Anmeldungen; auf die Platte wird nie unter g_m geschrieben
 static std::condition_variable g_cv;
 static Sub g_sub;                          // id leer = kein Abo
 static bool g_want, g_retry, g_follow;     // "changed" ist zu melden / bei Fehlschlag wiederholen / einmal nachmelden
 static ULONGLONG g_due, g_until;           // nächster Versuch / Ende der Wiederholungen
 static DWORD g_gap;                        // Abstand zum nächsten Wiederholversuch (ms), verdoppelt sich
+static ULONGLONG g_quiet;                  // bis dahin (nach "suspend"/"shutdown") werden Sitzungsereignisse verworfen; "aufgewacht" hebt es auf
+static std::string g_last;                 // letzter geloggter Grund eines fehlgeschlagenen Versuchs von "changed" (gegen Log-Flut)
 static std::atomic<unsigned> g_gen;        // zählt jedes Ereignis; ein laufender Versuch bricht ab, sobald sich der Wert ändert
 static UINT g_test;                        // nur mit --data: registrierte Fensternachricht, um Stromereignisse nachzustellen
 
@@ -38,9 +40,9 @@ static bool read_sub(const Json& j, Sub& s) {
     return s.port >= 1 && s.port <= 65535;
 }
 
-std::string notify_push() {
+std::string notify_push(const std::string& ip) {   // nur für die Adresse, die angemeldet hat: wer anders fragt, sieht das Abo nicht
     std::lock_guard<std::mutex> l(g_m);
-    return g_sub.id.empty() ? "" : sha256(g_sub.id).substr(0, 16);
+    return g_sub.id.empty() || g_sub.ip != ip ? "" : sha256(g_sub.id).substr(0, 16);
 }
 
 Reply notify_subscribe(const std::string& ip, const Json& body) {
@@ -48,14 +50,22 @@ Reply notify_subscribe(const std::string& ip, const Json& body) {
     Sub s;
     s.ip = ip;
     if (!read_sub(body, s)) { r.code = 400; r.body["error"] = "bad_request"; return r; }
-    std::lock_guard<std::mutex> l(g_m);
-    if (g_sub.ip != s.ip || g_sub.id != s.id || g_sub.port != s.port) {   // Unverändertes wird nicht neu geschrieben
+    std::lock_guard<std::mutex> w(g_wm);
+    bool same;
+    {
+        std::lock_guard<std::mutex> l(g_m);
+        same = g_sub.ip == s.ip && g_sub.id == s.id && g_sub.port == s.port;
+    }
+    if (!same) {   // Unverändertes wird nicht neu geschrieben
         Json j = Json::object();
         j["ip"] = s.ip;
         j["webhook_id"] = s.id;
         j["port"] = Json::number(s.port);
         if (!write_file(file(), j.dump(2))) { log("FEHLER: webhook.json nicht schreibbar"); r.code = 500; r.body["error"] = "write_failed"; return r; }
-        g_sub = s;
+        {
+            std::lock_guard<std::mutex> l(g_m);
+            g_sub = s;
+        }
         log(ip + " Anmeldung für Meldungen: Port " + std::to_string(s.port));   // die Kennung steht nie im Log
     }
     r.code = 200;
@@ -79,39 +89,56 @@ static bool wait_for(SOCKET sock, short events, ULONGLONG end, unsigned gen) {
 // POST /api/webhook/<Kennung> mit {"event": ..}: ein Versuch mit EINEM Endzeitpunkt (ms ab jetzt) für Verbinden, Senden und Statuszeile.
 // Nur die Statuszeile zählt (2xx), höchstens 256 Byte werden gelesen. Kein Proxy, keine Umleitung. Die IPv6-Scope-Id der Remote-Adresse
 // kennt der Host nicht (http.sys liefert sie hier nicht mit): link-lokale Ziele klappen daher nicht.
-static bool post(const Sub& s, const char* event, DWORD ms, unsigned gen) {
+// Bei Misserfolg steht in why die Phase und der Grund (nie die Kennung); leer, wenn der Versuch abgebrochen wurde (g_gen hat sich geändert).
+// Vor jedem Senden werden Endzeit und g_gen erneut geprüft; nach einem Misserfolg schließt SO_LINGER mit 0 hart, damit Windows nichts verspätet zustellt.
+static bool post(const Sub& s, const char* event, DWORD ms, unsigned gen, std::string& why) {
     ULONGLONG end = GetTickCount64() + ms;
     bool v6 = s.ip.find(':') != std::string::npos;
     sockaddr_storage addr = {};
+    why = "Adresse ungültig";
     if (v6) { auto a = (sockaddr_in6*)&addr; a->sin6_family = AF_INET6; a->sin6_port = htons((u_short)s.port); if (inet_pton(AF_INET6, s.ip.c_str(), &a->sin6_addr) != 1) return false; }
     else { auto a = (sockaddr_in*)&addr; a->sin_family = AF_INET; a->sin_port = htons((u_short)s.port); if (inet_pton(AF_INET, s.ip.c_str(), &a->sin_addr) != 1) return false; }
     SOCKET sock = socket(addr.ss_family, SOCK_STREAM, IPPROTO_TCP);
-    if (sock == INVALID_SOCKET) return false;
+    if (sock == INVALID_SOCKET) { why = "Socket, Fehler " + std::to_string(WSAGetLastError()); return false; }
     u_long nb = 1;
     ioctlsocket(sock, FIONBIO, &nb);
-    bool ok = false;
     std::string body = std::string("{\"event\": \"") + event + "\"}";
     std::string req = "POST /api/webhook/" + s.id + " HTTP/1.1\r\nHost: " + (v6 ? "[" + s.ip + "]" : s.ip) + ":" + std::to_string(s.port) +
                       "\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
-    int c = connect(sock, (sockaddr*)&addr, v6 ? sizeof(sockaddr_in6) : sizeof(sockaddr_in));
-    if (c == 0 || (WSAGetLastError() == WSAEWOULDBLOCK && wait_for(sock, POLLOUT, end, gen))) {
-        int err = 0, len = sizeof err;
-        getsockopt(sock, SOL_SOCKET, SO_ERROR, (char*)&err, &len);   // nach dem Warten: wurde verbunden?
-        size_t sent = 0;
-        while (!err && sent < req.size()) {
-            int n = send(sock, req.data() + sent, (int)(req.size() - sent), 0);
-            if (n > 0) sent += n;
-            else if (WSAGetLastError() != WSAEWOULDBLOCK || !wait_for(sock, POLLOUT, end, gen)) break;
-        }
-        std::string line;
-        char buf[256];
-        while (!err && sent == req.size() && line.size() < sizeof buf && line.find("\r\n") == std::string::npos) {
-            int n = recv(sock, buf, (int)(sizeof buf - line.size()), 0);
-            if (n > 0) line.append(buf, n);
-            else if (n == 0 || WSAGetLastError() != WSAEWOULDBLOCK || !wait_for(sock, POLLIN, end, gen)) break;
-        }
-        ok = line.size() >= 12 && !line.compare(0, 5, "HTTP/") && line[8] == ' ' && line[9] == '2' && isdigit((unsigned char)line[10]) && isdigit((unsigned char)line[11]);
+    auto fail = [&](const char* phase, int err) { if (why.empty()) why = std::string(phase) + (err ? ", Fehler " + std::to_string(err) : ", Zeitlimit"); };
+    auto stop = [&] { return g_gen != gen || GetTickCount64() >= end; };
+    why.clear();
+    int e = connect(sock, (sockaddr*)&addr, v6 ? sizeof(sockaddr_in6) : sizeof(sockaddr_in)) == 0 ? 0 : WSAGetLastError();
+    if (e == WSAEWOULDBLOCK) {
+        if (wait_for(sock, POLLOUT, end, gen)) { int len = sizeof e; e = 0; getsockopt(sock, SOL_SOCKET, SO_ERROR, (char*)&e, &len); }   // nach dem Warten: wurde verbunden?
+        else e = 0, fail("Verbinden", 0);
     }
+    if (e) fail("Verbinden", e);
+    size_t sent = 0;
+    while (why.empty() && sent < req.size()) {
+        if (stop()) { fail("Senden", 0); break; }
+        int n = send(sock, req.data() + sent, (int)(req.size() - sent), 0);
+        if (n > 0) sent += n;
+        else if (int w = WSAGetLastError(); w != WSAEWOULDBLOCK) fail("Senden", w);
+        else if (!wait_for(sock, POLLOUT, end, gen)) fail("Senden", 0);
+    }
+    std::string line;
+    char buf[256];
+    while (why.empty() && line.size() < sizeof buf && line.find("\r\n") == std::string::npos) {
+        int n = recv(sock, buf, (int)(sizeof buf - line.size()), 0);
+        if (n > 0) line.append(buf, n);
+        else if (n == 0) break;
+        else if (int w = WSAGetLastError(); w != WSAEWOULDBLOCK) fail("Antwort", w);
+        else if (!wait_for(sock, POLLIN, end, gen)) fail("Antwort", 0);
+    }
+    bool ok = false;
+    if (why.empty()) {
+        bool http = line.size() >= 12 && !line.compare(0, 5, "HTTP/") && line[8] == ' ' && isdigit((unsigned char)line[9]) && isdigit((unsigned char)line[10]) && isdigit((unsigned char)line[11]);
+        ok = http && line[9] == '2';
+        if (!ok) why = http ? "Antwort, Status " + line.substr(9, 3) : "Antwort, ungültig";
+    }
+    if (g_gen != gen && !ok) why.clear();
+    if (!ok) { linger l = { 1, 0 }; setsockopt(sock, SOL_SOCKET, SO_LINGER, (char*)&l, sizeof l); }
     closesocket(sock);
     return ok;
 }
@@ -119,15 +146,19 @@ static bool post(const Sub& s, const char* event, DWORD ms, unsigned gen) {
 // "changed" vormerken. retry: bis zu 5 Minuten mit wachsendem Abstand wiederholen (nach Start und Aufwachen ist das Netz oft noch nicht da).
 // follow: einmal nach 2 s nachmelden: `locked` in /status kommt aus dem Programm LogonUI.exe, und das Ereignis von Windows kann vor dessen
 // Start bzw. Ende kommen; HA würde sonst den alten Wert lesen.
+// Nach "suspend"/"shutdown" gelten bis "aufgewacht" (retry) höchstens 10 s lang Sitzungsereignisse (kein retry) als verworfen: sie dürfen
+// das gerade sendende "suspend" nicht abbrechen. GetTickCount64 läuft im Standby weiter; bleibt "aufgewacht" aus, löst sich das von selbst.
 static void changed(bool retry, bool follow) {
     std::lock_guard<std::mutex> l(g_m);
-    if (g_sub.id.empty()) return;
     ULONGLONG now = GetTickCount64();
+    if (retry) g_quiet = 0;
+    else if (now < g_quiet) return;
+    if (g_sub.id.empty()) return;
     g_gen++;
     g_want = true;
     g_due = now;
     g_follow = g_follow || follow;
-    if (retry) { g_retry = true; g_until = now + 300000; g_gap = 1000; }
+    if (retry) { g_retry = true; g_until = now + 300000; g_gap = 1000; g_last.clear(); }
     g_cv.notify_one();
 }
 
@@ -140,10 +171,13 @@ static void final_event(const char* event, DWORD ms) {
         std::lock_guard<std::mutex> l(g_m);
         gen = ++g_gen;
         g_want = g_retry = g_follow = false;
+        g_quiet = GetTickCount64() + 10000;
         s = g_sub;
     }
     if (s.id.empty()) return;
-    log(std::string("Meldung '") + event + "' " + (post(s, event, ms, gen) ? "gesendet" : "fehlgeschlagen"));
+    std::string why;
+    bool ok = post(s, event, ms, gen, why);
+    log(std::string("Meldung '") + event + "' " + (ok ? "gesendet" : "fehlgeschlagen" + (why.empty() ? "" : ": " + why)));
 }
 
 static void worker() {
@@ -155,18 +189,24 @@ static void worker() {
         unsigned gen = g_gen;
         Sub s = g_sub;
         l.unlock();
-        bool ok = post(s, "changed", 3000, gen);
+        std::string why;
+        bool ok = post(s, "changed", 3000, gen, why);
         l.lock();
         if (gen != g_gen) continue;   // währenddessen kam ein neues Ereignis oder "suspend"/"shutdown": der Zustand gehört dem neuen
         now = GetTickCount64();
         if (ok) {
             log("Meldung 'changed' gesendet");
             g_want = g_retry = false;
+            g_last.clear();
             if (g_follow) { g_follow = false; g_want = true; g_due = now + 2000; }
-        } else if (g_retry && now < g_until) {
-            g_due = now + g_gap;
-            g_gap = std::min<DWORD>(g_gap * 2, 60000);
         } else {
+            if (why != g_last) log("Meldung 'changed' fehlgeschlagen: " + why);   // erster Fehlschlag oder anderer Grund, nicht jeder Versuch
+            g_last = why;
+            if (g_retry && now < g_until) {
+                g_due = now + g_gap;
+                g_gap = std::min<DWORD>(g_gap * 2, 15000);
+                continue;
+            }
             log("FEHLER: Meldung 'changed' nicht zugestellt");
             g_want = g_retry = g_follow = false;
         }
@@ -184,7 +224,16 @@ static void power_event(ULONG type) {
 }
 static ULONG CALLBACK on_power(PVOID, ULONG type, PVOID) { power_event(type); return 0; }
 
+// Scheitert die Anmeldung beim Start, wird sie einmal nach 30 s wiederholt (einmaliger Timer am Fenster, danach KillTimer; kein Dauer-Timer).
+static bool sessions(HWND h) {
+    if (WTSRegisterSessionNotification(h, NOTIFY_FOR_ALL_SESSIONS)) { log("Meldungen: Sitzungsereignisse aller Sitzungen"); return true; }
+    if (WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION)) { log("Meldungen: Sitzungsereignisse nur dieser Sitzung (Fehler " + std::to_string(GetLastError()) + ")"); return true; }
+    log("FEHLER: keine Sitzungsereignisse (Fehler " + std::to_string(GetLastError()) + ")");
+    return false;
+}
+
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_TIMER && w == 1) { KillTimer(h, 1); sessions(h); return 0; }
     if (m == WM_WTSSESSION_CHANGE) {
         if (w == WTS_SESSION_LOCK || w == WTS_SESSION_UNLOCK || w == WTS_SESSION_LOGON || w == WTS_SESSION_LOGOFF) changed(false, true);
         return 0;
@@ -210,9 +259,7 @@ static void ui() {
     c.lpszClassName = L"Poltergeist.Notify";
     HWND h = RegisterClassW(&c) ? CreateWindowExW(0, c.lpszClassName, L"", WS_OVERLAPPED, 0, 0, 0, 0, nullptr, nullptr, c.hInstance, nullptr) : nullptr;
     if (!h) { log("FEHLER: Fenster für Meldungen nicht möglich"); return; }
-    if (WTSRegisterSessionNotification(h, NOTIFY_FOR_ALL_SESSIONS)) log("Meldungen: Sitzungsereignisse aller Sitzungen");
-    else if (WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION)) log("Meldungen: Sitzungsereignisse nur dieser Sitzung (Fehler " + std::to_string(GetLastError()) + ")");
-    else log("FEHLER: keine Sitzungsereignisse (Fehler " + std::to_string(GetLastError()) + ")");
+    if (!sessions(h)) SetTimer(h, 1, 30000, nullptr);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) DispatchMessageW(&msg);
 }

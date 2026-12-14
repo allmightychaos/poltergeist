@@ -217,7 +217,7 @@ static Json describe(const std::vector<Addon>& addons) {
 // Kurzprüfsumme für /status: ändert sie sich, holt Home Assistant /info neu. Ohne "enabled" und ohne MACs.
 static std::string info_hash(const std::vector<Addon>& addons) { return sha256(std::string(APP_VERSION) + describe(addons).dump()).substr(0, 16); }
 
-static Reply status(const std::vector<Addon>& addons) {
+static Reply status(const std::vector<Addon>& addons, const std::string& ip) {
     Json plugins = Json::object(), busy = Json::array();
     std::vector<std::wstring> running = process_names();   // einmal je Anfrage
     for (auto& a : addons) {
@@ -248,7 +248,7 @@ static Reply status(const std::vector<Addon>& addons) {
     r.body["plugins"] = plugins;
     r.body["busy"] = busy;
     r.body["info"] = info_hash(addons);
-    r.body["push"] = notify_push();
+    r.body["push"] = notify_push(ip);   // nur für die Adresse, die angemeldet hat
     return r;
 }
 
@@ -393,7 +393,7 @@ static Reply handle(HANDLE q, const Request& rq) {   // der Token ist hier schon
         Guard l(g_lock);
         load_config(addons);
     }
-    if (rq.verb == HttpVerbGET && rq.path == "/status") return status(addons);
+    if (rq.verb == HttpVerbGET && rq.path == "/status") return status(addons, rq.ip);
     if (rq.verb == HttpVerbGET && rq.path == "/info") return info(addons);
     size_t sep = rq.path.find('/', 1);
     if (rq.verb == HttpVerbPOST && sep != std::string::npos)

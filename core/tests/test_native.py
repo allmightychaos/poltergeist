@@ -666,7 +666,7 @@ class Native(unittest.TestCase):
         # gültig; die Adresse im Body zählt nicht, nur die der Anfrage
         self.assertEqual(self.req("POST", "/subscribe", {**ok, "ip": "10.9.8.7", "host": "10.9.8.7", "ssl": True}, via="127.0.0.1"), (200, {"status": "subscribed"}))
         self.assertEqual(json.loads(f.read_text(encoding="utf-8")), {"ip": "127.0.0.1", "webhook_id": self.WEBHOOK, "port": 8123})
-        self.assertEqual(self.req("GET", "/status")[1]["push"], hashlib.sha256(self.WEBHOOK.encode()).hexdigest()[:16])
+        self.assertEqual(self.req("GET", "/status", via="127.0.0.1")[1]["push"], hashlib.sha256(self.WEBHOOK.encode()).hexdigest()[:16])
         self.assertNotIn(self.WEBHOOK, self.log())   # die Kennung steht nie im Log
         # unverändert: nicht neu geschrieben; geändert: ersetzt (die letzte Anmeldung gilt)
         before = f.stat().st_mtime_ns
@@ -676,7 +676,7 @@ class Native(unittest.TestCase):
         new = "f" * 64
         self.assertEqual(self.req("POST", "/subscribe", {**ok, "webhook_id": new}, via="127.0.0.1")[0], 200)
         self.assertEqual(json.loads(f.read_text(encoding="utf-8"))["webhook_id"], new)
-        self.assertEqual(self.req("GET", "/status")[1]["push"], hashlib.sha256(new.encode()).hexdigest()[:16])
+        self.assertEqual(self.req("GET", "/status", via="127.0.0.1")[1]["push"], hashlib.sha256(new.encode()).hexdigest()[:16])
         self.assertFalse(list(self.data.glob("webhook.json.*")))   # keine Nebendatei bleibt liegen
 
     def test_antwort_ausser_2xx_zaehlt_nicht_als_zugestellt(self):
@@ -685,6 +685,7 @@ class Native(unittest.TestCase):
         self.subscribe(r.port)
         self.restart()
         self.assertTrue(self.wait_for(lambda: r.names() == ["changed"] * 3, 8), r.names())   # wiederholt nach 1 s und 3 s
+        self.assertEqual(self.log().count("Meldung 'changed' fehlgeschlagen: Antwort, Status 500"), 1)   # nicht bei jeder Wiederholung
         r.status = 200
         self.assertTrue(self.wait_for(lambda: len(r.names()) == 4, 8), r.names())
         time.sleep(1.5)
@@ -724,11 +725,27 @@ class Native(unittest.TestCase):
         self.assertEqual(r.names()[-1], "shutdown")   # danach kommt nichts mehr
         self.assertNotIn(self.WEBHOOK, self.log())
 
+    def test_nach_suspend_werden_sitzungsereignisse_verworfen_bis_aufgewacht(self):
+        r = self.receiver()
+        self.subscribe(r.port)
+        self.power(PBT_APMSUSPEND)
+        self.post_message(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK)
+        time.sleep(2.5)
+        self.assertEqual(r.names(), ["suspend"])
+        self.power(PBT_APMRESUMEAUTOMATIC)
+        self.assertTrue(self.wait_for(lambda: r.names() == ["suspend", "changed", "changed"], 6), r.names())
+        self.power(PBT_APMSUSPEND)             # bleibt "aufgewacht" aus, gilt die Sperre höchstens 10 s
+        self.post_message(WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK)
+        time.sleep(10.5)
+        self.assertEqual(len(r.names()), 4)
+        self.post_message(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK)
+        self.assertTrue(self.wait_for(lambda: len(r.names()) == 6, 6), r.names())
+
     def test_start_meldet_changed_und_wiederholt_bis_der_empfaenger_da_ist(self):
         port = free_port()
         self.subscribe(port)
         self.restart()                         # der Empfänger fehlt: erste Versuche scheitern (nach 0, 1, 3, 7 s ...)
-        time.sleep(2)
+        self.assertTrue(self.wait_for(lambda: "Meldung 'changed' fehlgeschlagen: Verbinden, " in self.log(), 6), self.log())   # Phase und Grund
         r = self.receiver(port)
         self.assertTrue(self.wait_for(lambda: r.names() == ["changed"], 8), r.names())
         time.sleep(1.5)
@@ -779,7 +796,10 @@ class Native(unittest.TestCase):
         self.assertEqual(self.req("GET", "/status")[1]["push"], "")
         f.write_text(json.dumps(good), encoding="utf-8")
         self.restart()
-        self.assertEqual(self.req("GET", "/status")[1]["push"], hashlib.sha256(self.WEBHOOK.encode()).hexdigest()[:16])
+        self.assertEqual(self.req("GET", "/status", via="127.0.0.1")[1]["push"], hashlib.sha256(self.WEBHOOK.encode()).hexdigest()[:16])
+        f.write_text(json.dumps({**good, "ip": "127.0.0.2", "port": free_port()}), encoding="utf-8")   # Abo für eine andere IP als die der Anfrage
+        self.restart()
+        self.assertEqual(self.req("GET", "/status", via="127.0.0.1")[1]["push"], "")
 
 
 if __name__ == "__main__":

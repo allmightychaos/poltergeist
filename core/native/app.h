@@ -43,7 +43,7 @@ bool unpack_zip(const std::wstring& zip, const std::wstring& target);
 
 // notify.cpp: Meldungen an Home Assistant (Webhook)
 Reply notify_subscribe(const std::string& ip, const Json& body);   // POST /subscribe (Token ist geprüft): 200, 400 bei ungültigen Feldern
-std::string notify_push();                        // für /status: erste 16 Hex von sha256(Kennung), "" ohne Anmeldung
+std::string notify_push(const std::string& ip);   // für /status: erste 16 Hex von sha256(Kennung), "" ohne Anmeldung oder für eine andere Anfrage-IP
 void notify_start();                              // Abo laden, Ereignisse von Windows abonnieren, "changed" melden (Host gestartet)
 std::string sha256(const std::string& s);         // host.cpp: Hex
 
