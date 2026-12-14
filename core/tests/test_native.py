@@ -7,12 +7,15 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
 from ctypes import wintypes
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 BUILD = Path(os.environ["USERPROFILE"]) / "poltergeist-build"
@@ -68,6 +71,57 @@ def host_mutex():   # läuft ein Host (der Test-Host oder ein echter)? Dieselbe 
     return bool(h) or ctypes.get_last_error() == 5
 
 
+class Receiver:
+    """Kleiner HTTP-Empfänger auf 127.0.0.1, der Home Assistant nachstellt: merkt sich (Zeit, Pfad, Ereignis); hang: Antwort erst nach 5 s; status: Antwortcode."""
+    def __init__(self, port=0):
+        self.events, self.hang, self.status, outer = [], False, 200, self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                outer.events.append((time.time(), self.path, body["event"]))
+                if outer.hang:
+                    time.sleep(5)
+                self.send_response(outer.status)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.srv.daemon_threads = True
+        self.srv.handle_error = lambda *args: None   # ein Client, der nach der Statuszeile schließt, ist kein Fehler
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def names(self):
+        return [e for _, _, e in self.events]
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+U = ctypes.WinDLL("user32", use_last_error=True)
+U.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM), wintypes.LPARAM]
+U.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+U.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+U.IsWindowVisible.argtypes = [wintypes.HWND]
+U.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT, wintypes.UINT, ctypes.c_void_p]
+U.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+WM_WTSSESSION_CHANGE, WM_ENDSESSION, ENDSESSION_LOGOFF = 0x2B1, 0x16, 0x80000000
+WTS_CONSOLE_CONNECT, WTS_SESSION_LOGON, WTS_SESSION_LOGOFF, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK = 1, 5, 6, 7, 8
+PBT_APMSUSPEND, PBT_APMRESUMEAUTOMATIC = 4, 0x12
+
+
 @unittest.skipUnless(EXE.exists(), "Poltergeist.exe nicht gebaut")
 class Native(unittest.TestCase):
     @classmethod
@@ -116,10 +170,10 @@ class Native(unittest.TestCase):
         f = self.data / "poltergeist.log"
         return f.read_text(encoding="utf-8") if f.exists() else ""
 
-    def req(self, method, path, body=None, token="tok", raw=None):
-        c = http.client.HTTPConnection("localhost", PORT, timeout=15)
+    def req(self, method, path, body=None, token="tok", raw=None, via="localhost"):
+        c = http.client.HTTPConnection(via, PORT, timeout=15)
         data = raw if raw is not None else json.dumps(body).encode() if body is not None else b"" if method == "POST" else None
-        c.request(method, path, data, {"X-Token": token} if token is not None else {})
+        c.request(method, path, data, {"Host": f"localhost:{PORT}", **({"X-Token": token} if token is not None else {})})
         r = c.getresponse()
         out = r.status, json.loads(r.read())
         c.close()
@@ -144,6 +198,7 @@ class Native(unittest.TestCase):
     def test_status_und_config_ergaenzt(self):
         code, s = self.req("GET", "/status?x=1")
         self.assertRegex(s.pop("info"), "^[0-9a-f]{16}$")
+        self.assertEqual(s.pop("push"), "")   # ohne Anmeldung
         self.assertEqual((code, s), (200, {"plugins": {"fake": {"enabled": True, "laeuft": True, "fehlt": False, "farbe": "blau"}}, "busy": []}))
         c = self.config()
         self.assertEqual((c["plugins"]["fake"], c["token"], c["eigenes"], c["port"]), ({"farbe": "rot", "enabled": True}, "tok", 0.5, PORT))
@@ -153,7 +208,7 @@ class Native(unittest.TestCase):
         c["plugins"]["fake"]["enabled"] = False
         self.config(c)
         code, s = self.req("GET", "/status")
-        del s["info"]
+        del s["info"], s["push"]
         self.assertEqual((code, s), (200, {"plugins": {"fake": {"enabled": False, "laeuft": True, "fehlt": False}}, "busy": []}))
         c["plugins"]["fake"]["enabled"] = True
         self.config(c)
@@ -464,7 +519,7 @@ class Native(unittest.TestCase):
         i = self.info()
         self.assertEqual(list(i), ["id", "name", "version", "mac", "addons"])
         self.assertTrue(re.fullmatch("[0-9a-f]{32}", i["id"]), i["id"])
-        self.assertEqual((i["name"], i["version"]), (os.environ["COMPUTERNAME"], "0.4.1"))
+        self.assertEqual((i["name"], i["version"]), (os.environ["COMPUTERNAME"], "0.5.0"))
         self.assertTrue(all(re.fullmatch("([0-9a-f]{2}:){5}[0-9a-f]{2}", m) for m in i["mac"]), i["mac"])
         self.assertEqual(i["id"], machine_id())
         self.assertNotIn("id", self.config())   # die Kennung kommt nicht aus der Config
@@ -552,6 +607,179 @@ class Native(unittest.TestCase):
     def test_exe_nur_im_eigenen_ordner(self):
         self.write_addon(self.addons / "boese", {**MANIFEST, "exe": "..\\fake\\fake.exe"})
         self.assertNotIn("boese", self.req("GET", "/status")[1]["plugins"])
+
+    # ---------------------------------------------------------------- Meldungen an Home Assistant
+    WEBHOOK = "0123456789abcdef" * 4
+
+    def subscribe(self, port, webhook=None, **extra):
+        return self.req("POST", "/subscribe", {"webhook_id": webhook or self.WEBHOOK, "port": port, **extra}, via="127.0.0.1")
+
+    def receiver(self, port=0):
+        r = Receiver(port)
+        self.addCleanup(r.close)
+        return r
+
+    def window(self):   # nur das Fenster dieses Test-Hosts (hier gibt es sonst keines; das echte Tray hat eine andere Klasse)
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def each(w, _):
+            pid, name = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
+            U.GetWindowThreadProcessId(w, ctypes.byref(pid))
+            U.GetClassNameW(w, name, 64)
+            if pid.value == self.p.pid and name.value == "Poltergeist.Notify":
+                found.append(w)
+            return True
+        self.assertTrue(self.wait_for(lambda: U.EnumWindows(each, 0) and found, 10), "kein Fenster für Ereignisse")
+        self.assertFalse(U.IsWindowVisible(found[0]))   # nie gezeigt
+        return found[0]
+
+    def post_message(self, msg, w=0, l=0):   # wartet, bis der Host die Nachricht behandelt hat (bei suspend: bis gesendet)
+        t = time.time()
+        self.assertTrue(U.SendMessageTimeoutW(self.window(), msg, w, l, 2, 10000, None))
+        return time.time() - t
+
+    def power(self, event):   # nur mit --data: registrierte Fensternachricht statt eines echten Standby
+        return self.post_message(U.RegisterWindowMessageW("Poltergeist.Test"), event)
+
+    def restart(self):
+        self.stop()
+        self.start()
+
+    def test_subscribe_prueft_streng_und_speichert_die_adresse_der_anfrage(self):
+        f = self.data / "webhook.json"
+        ok = {"webhook_id": self.WEBHOOK, "port": 8123}
+        bad = [{}, {**ok, "webhook_id": self.WEBHOOK[:63]}, {**ok, "webhook_id": self.WEBHOOK + "0"}, {**ok, "webhook_id": self.WEBHOOK.upper()},
+               {**ok, "webhook_id": "g" * 64}, {**ok, "webhook_id": 5}, {**ok, "port": 0}, {**ok, "port": 65536}, {**ok, "port": "8123"},
+               {**ok, "port": 1.5}, {**ok, "port": -1}, {**ok, "port": True}, {**ok, "port": None}]
+        bad += [{k: v for k, v in ok.items() if k != x} for x in ok]
+        for b in bad:
+            self.assertEqual(self.req("POST", "/subscribe", b), (400, {"error": "bad_request"}), b)
+        for raw in (b"{", b"[]", b"\xff"):
+            self.assertEqual(self.req("POST", "/subscribe", raw=raw)[0], 400, raw)
+        self.assertFalse(f.exists())
+        self.assertEqual(self.req("POST", "/subscribe", ok, token=None)[0], 403)
+        self.assertEqual(self.req("POST", "/subscribe", ok, token="falsch")[0], 403)
+        self.assertEqual(self.req("GET", "/subscribe")[0], 404)
+        self.assertFalse(f.exists())
+        self.assertEqual(self.req("GET", "/status")[1]["push"], "")
+        # gültig; die Adresse im Body zählt nicht, nur die der Anfrage
+        self.assertEqual(self.req("POST", "/subscribe", {**ok, "ip": "10.9.8.7", "host": "10.9.8.7", "ssl": True}, via="127.0.0.1"), (200, {"status": "subscribed"}))
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8")), {"ip": "127.0.0.1", "webhook_id": self.WEBHOOK, "port": 8123})
+        self.assertEqual(self.req("GET", "/status")[1]["push"], hashlib.sha256(self.WEBHOOK.encode()).hexdigest()[:16])
+        self.assertNotIn(self.WEBHOOK, self.log())   # die Kennung steht nie im Log
+        # unverändert: nicht neu geschrieben; geändert: ersetzt (die letzte Anmeldung gilt)
+        before = f.stat().st_mtime_ns
+        time.sleep(0.05)
+        self.assertEqual(self.req("POST", "/subscribe", ok, via="127.0.0.1")[0], 200)
+        self.assertEqual(f.stat().st_mtime_ns, before)
+        new = "f" * 64
+        self.assertEqual(self.req("POST", "/subscribe", {**ok, "webhook_id": new}, via="127.0.0.1")[0], 200)
+        self.assertEqual(json.loads(f.read_text(encoding="utf-8"))["webhook_id"], new)
+        self.assertEqual(self.req("GET", "/status")[1]["push"], hashlib.sha256(new.encode()).hexdigest()[:16])
+        self.assertFalse(list(self.data.glob("webhook.json.*")))   # keine Nebendatei bleibt liegen
+
+    def test_antwort_ausser_2xx_zaehlt_nicht_als_zugestellt(self):
+        r = self.receiver()
+        r.status = 500
+        self.subscribe(r.port)
+        self.restart()
+        self.assertTrue(self.wait_for(lambda: r.names() == ["changed"] * 3, 8), r.names())   # wiederholt nach 1 s und 3 s
+        r.status = 200
+        self.assertTrue(self.wait_for(lambda: len(r.names()) == 4, 8), r.names())
+        time.sleep(1.5)
+        self.assertEqual(len(r.names()), 4)
+
+    def test_ein_addon_namens_subscribe_bleibt_erreichbar(self):
+        self.write_addon(self.addons / "subscribe")
+        self.assertEqual(self.req("POST", "/subscribe/echo")[0], 200)
+        self.assertEqual(self.req("POST", "/subscribe", {})[0], 400)
+
+    def test_ereignisse_werden_gemeldet(self):
+        r = self.receiver()
+        self.subscribe(r.port)
+        path = "/api/webhook/" + self.WEBHOOK
+        self.power(PBT_APMSUSPEND)
+        self.assertEqual(r.names(), ["suspend"])
+        self.assertEqual(r.events[0][1], path)
+        self.power(PBT_APMRESUMEAUTOMATIC)   # Aufwachen: "changed", nach 2 s einmal nachgemeldet
+        self.assertTrue(self.wait_for(lambda: r.names() == ["suspend", "changed", "changed"], 6), r.names())
+        self.assertGreater(r.events[2][0] - r.events[1][0], 1.5)
+        n = len(r.events)
+        self.post_message(WM_WTSSESSION_CHANGE, WTS_CONSOLE_CONNECT)   # andere Sitzungsereignisse zählen nicht
+        self.post_message(WM_ENDSESSION, 1, ENDSESSION_LOGOFF)          # Abmelden eines Benutzers ist kein Herunterfahren
+        self.post_message(WM_ENDSESSION, 0, 0)                          # abgebrochen
+        self.post_message(U.RegisterWindowMessageW("Poltergeist.Test"), 0x99)
+        time.sleep(0.5)
+        self.assertEqual(len(r.events), n)
+        for what in (WTS_SESSION_LOCK, WTS_SESSION_UNLOCK, WTS_SESSION_LOGON, WTS_SESSION_LOGOFF):
+            n = len(r.events)
+            self.post_message(WM_WTSSESSION_CHANGE, what)
+            self.assertTrue(self.wait_for(lambda: len(r.events) == n + 2, 6), (what, r.names()))   # sofort und einmal nach 2 s
+            self.assertEqual(set(r.names()[n:]), {"changed"})
+            self.assertGreater(r.events[n + 1][0] - r.events[n][0], 1.5)
+        self.post_message(WM_ENDSESSION, 1, 0)
+        self.assertEqual(r.names()[-1], "shutdown")
+        time.sleep(2.5)
+        self.assertEqual(r.names()[-1], "shutdown")   # danach kommt nichts mehr
+        self.assertNotIn(self.WEBHOOK, self.log())
+
+    def test_start_meldet_changed_und_wiederholt_bis_der_empfaenger_da_ist(self):
+        port = free_port()
+        self.subscribe(port)
+        self.restart()                         # der Empfänger fehlt: erste Versuche scheitern (nach 0, 1, 3, 7 s ...)
+        time.sleep(2)
+        r = self.receiver(port)
+        self.assertTrue(self.wait_for(lambda: r.names() == ["changed"], 8), r.names())
+        time.sleep(1.5)
+        self.assertEqual(r.names(), ["changed"])   # einmal, dann Ruhe
+        self.restart()                         # Neustart des Hosts: wieder "changed"
+        self.assertTrue(self.wait_for(lambda: r.names() == ["changed", "changed"], 5), r.names())
+
+    def test_suspend_bricht_die_wiederholung_ab(self):
+        port = free_port()
+        self.subscribe(port)
+        self.restart()
+        time.sleep(1.5)                        # mindestens ein Versuch ist gescheitert, der nächste steht an
+        self.assertLess(self.power(PBT_APMSUSPEND), 1.5)   # der Empfänger fehlt noch: auch das scheitert
+        time.sleep(2.5)                        # Windows versucht ein abgelehntes Verbinden mehrmals: erst danach darf der Empfänger da sein
+        r = self.receiver(port)
+        time.sleep(8)
+        self.assertEqual(r.names(), [])        # nie ein "changed" nach dem "suspend"
+        self.power(PBT_APMRESUMEAUTOMATIC)     # nach dem Aufwachen geht es wieder
+        self.assertTrue(self.wait_for(lambda: r.names()[:1] == ["changed"], 5), r.names())
+
+    def test_suspend_wartet_nicht_auf_einen_haengenden_empfaenger(self):
+        r = self.receiver()
+        r.hang = True
+        self.subscribe(r.port)
+        self.restart()                         # das "changed" des Starts hängt in der Antwort (Zeitlimit 3 s)
+        self.assertTrue(self.wait_for(lambda: r.names() == ["changed"], 5), r.names())
+        took = self.power(PBT_APMSUSPEND)
+        self.assertLess(took, 1.5)
+        self.assertEqual(r.names(), ["changed", "suspend"])
+        took = self.post_message(WM_ENDSESSION, 1, 0)
+        self.assertLess(took, 1.0)
+        r.hang = False
+        time.sleep(5)
+        self.assertEqual(r.names(), ["changed", "suspend", "shutdown"])   # das hängende "changed" wird nicht wiederholt
+
+    def test_kaputte_oder_fehlende_webhook_json_heisst_kein_abo(self):
+        f = self.data / "webhook.json"
+        good = {"ip": "127.0.0.1", "webhook_id": self.WEBHOOK, "port": 8123}
+        for text in ("{kaputt", "[]", json.dumps({**good, "webhook_id": "abc"}), json.dumps({**good, "port": 70000}), json.dumps({**good, "ip": ""}),
+                     json.dumps({**good, "ip": "evil.example"}), json.dumps({k: v for k, v in good.items() if k != "port"})):
+            f.write_text(text, encoding="utf-8")
+            self.restart()
+            self.assertEqual(self.req("GET", "/status")[1]["push"], "", text)
+            self.assertEqual(self.req("POST", "/fake/echo")[0], 200)   # der Host läuft weiter
+        self.assertIn("webhook.json ungültig", self.log())
+        f.unlink()
+        self.restart()
+        self.assertEqual(self.req("GET", "/status")[1]["push"], "")
+        f.write_text(json.dumps(good), encoding="utf-8")
+        self.restart()
+        self.assertEqual(self.req("GET", "/status")[1]["push"], hashlib.sha256(self.WEBHOOK.encode()).hexdigest()[:16])
 
 
 if __name__ == "__main__":

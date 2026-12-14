@@ -3,7 +3,7 @@
 Kleines Windows-Programm, über das Home Assistant (HA) einen PC bedient. Es kann selbst nichts, alle Funktionen kommen als Add-ons:
 `unlock` (entsperren), `power` (herunterfahren, Standby, abmelden), `powerplan` (Energieplan), `gw2` (Spiel starten).
 
-Nativ in C++ ohne Abhängigkeiten, eine exe (ca. 0,4 MB), im Leerlauf rund 7 MB RAM für beide Prozesse und 0 % CPU.
+Nativ in C++ ohne Abhängigkeiten, eine exe (ca. 0,4 MB), im Leerlauf rund 7 MB RAM für beide Prozesse (0.4; der Host allein braucht seit 0.5 mit den Meldungen an HA 10 bis 13 MB) und 0 % CPU.
 
 ## Aufbau
 
@@ -56,13 +56,27 @@ Alle Aufrufe brauchen den Header `X-Token`. Die Strecke HA → PC ist unverschl�
 
 | Endpunkt | Antwort |
 |---|---|
-| `GET /status` | `{"plugins": {"unlock": {"enabled", "locked"}, …}, "busy": [], "info": "…"}`; `info`: 16 Hex-Zeichen, Prüfsumme der Add-on-Beschreibung (wie in `/info`, ohne `enabled` und MACs) und der Version. Ändert sie sich, holt Home Assistant `/info` neu. |
+| `GET /status` | `{"plugins": {"unlock": {"enabled", "locked"}, …}, "busy": [], "info": "…", "push": "…"}`; `info`: 16 Hex-Zeichen, Prüfsumme der Add-on-Beschreibung (wie in `/info`, ohne `enabled` und MACs) und der Version. Ändert sie sich, holt Home Assistant `/info` neu. `push`: siehe unten (seit 0.5). |
 | `GET /info` | Beschreibung für Home Assistant (startet keinen Add-on-Prozess): `{"id", "name", "version", "mac": [..], "addons": [{"name", "title", "title_en", "enabled", "actions": [{"name", "title", "title_en", "icon", "auth"}], "sensors": [{"key", "title", "title_en", "icon"}], "selects": [{"title", "title_en", "icon", "action", "arg", "options", "value"}]}]}`. `id`: die ersten 32 Hex-Zeichen von sha256("poltergeist" + MachineGuid) (`HKLM\SOFTWARE\Microsoft\Cryptography`; ist sie nicht lesbar, der Computername). Sie steht nicht in `config.json` und bleibt bei Neuinstallation und neuem Token gleich. `name`: Computername. `mac`: aktive Ethernet-/WLAN-Karten mit IPv4-Gateway oder LAN-Adresse, klein mit Doppelpunkten; virtuelle (VPN, Hyper-V, VMware …) werden am Namen aussortiert. `title_en`, `icon`, `auth` (nur `challenge`), `sensors` und `selects` stehen nur, wenn vorhanden. Ein Manifest, in dem keine Aktion einen `title` hat, ist von vor 0.4: `/info` listet das Add-on mit leeren `actions` (nach dem Aktualisieren des Add-ons ändert sich die Prüfsumme, Home Assistant holt es neu). |
+| `POST /subscribe` | Body `{"webhook_id": "<64 Hex, a-f>", "port": 1..65535}` (Unbekanntes wird ignoriert) → `200 {"status": "subscribed"}`, bei ungültigen Feldern `400 {"error": "bad_request"}`. Siehe "Meldungen an Home Assistant". |
 | `GET /challenge` | `{"nonce": ".."}`, gilt einmal und 30 s; eine neue ersetzt die alte |
 | `POST /<add-on>/<aktion>` | Antwort des Add-ons; in der Benutzersitzung `202 started` / `200 busy`; sonst `403`, `404`, `429` |
 
 Fehler: falscher Token `403 {"error": "forbidden"}`; Add-on aus `403 {"error": "disabled"}`; falsche, fehlende oder abgelaufene Challenge-Antwort bei gültigem Token
 `403 {"error": "bad_response"}` (so kann Home Assistant ein geändertes Geheimnis erkennen); Rate-Limit `429 {"error": "rate_limited"}`.
+
+### Meldungen an Home Assistant (seit 0.5)
+
+Der PC meldet Änderungen selbst, damit Home Assistant nicht nur abfragen muss (Abfragen bleiben als Rückfall).
+
+- **Anmelden:** `POST /subscribe` (mit Token). Ziel ist immer die IP der Anfrage, nie etwas aus dem Body. Die letzte Anmeldung gilt. Gespeichert in `webhook.json` im Datenordner (Kennung, IP, Port); der Ordner ist nur für SYSTEM und Administratoren lesbar (wie `config.json`, das setzt das Setup per Vererbung). Fehlt die Datei oder ist sie ungültig, gibt es kein Abo, und der Host läuft normal weiter.
+- **`push` in `/status`:** erste 16 Hex-Zeichen von sha256(Kennung), ohne Abo `""`. Ältere Hosts haben das Feld nicht.
+- **Melden:** `POST /api/webhook/<Kennung>` mit `{"event": "changed" | "suspend" | "shutdown"}` über einen einfachen Winsock-Socket (Klartext-HTTP/1.1 mit `Connection: close`, kein WinHTTP, kein https, kein Proxy, keine Umleitungen). Es gibt EINEN Endzeitpunkt für Verbinden, Senden und Statuszeile; nur die Statuszeile zählt (2xx), höchstens 256 Byte werden gelesen. Läuft Home Assistant mit https, meldet sich die Integration nicht an, und es bleibt beim Abfragen. IPv6 geht, aber ohne Scope-Id (link-lokale Ziele nicht).
+  - `changed`: gesperrt/entsperrt, an-/abgemeldet, Host gestartet, aufgewacht. Nach Start und Aufwachen wird bis zu 5 Minuten mit wachsendem Abstand wiederholt (1, 2, 4, ... 60 s), sonst gibt es einen Versuch. Nach Sperr-/Anmelde-Ereignissen und Aufwachen kommt einmal nach 2 s eine zweite Meldung, weil `locked` (Add-on `unlock`) daran hängt, ob `LogonUI.exe` läuft, und Windows das Ereignis früher melden kann.
+  - `suspend` (Standby) und `shutdown` (Herunterfahren, Neustart): brechen eine wartende Wiederholung ab, werden synchron mit hartem Limit gesendet (1,3 s bzw. 0,8 s; Windows gibt rund 2 s) und nie wiederholt.
+- **Quellen:** `WTSRegisterSessionNotification` (Sperren, Entsperren, An-, Abmelden), `PowerRegisterSuspendResumeNotification` (Standby, Aufwachen), `WM_ENDSESSION` (Herunterfahren; kein Abmelden eines Benutzers). Unbelegt, ob ein Prozess in Sitzung 0 ohne Dienst die beiden letzten bekommt, und bei Modern Standby gibt es kein Suspend-Ereignis: dann bleibt es bei den Abfragen.
+- **Test:** Nur mit `--data` versteht das Ereignisfenster (Klasse `Poltergeist.Notify`) die registrierte Nachricht `Poltergeist.Test` (`wParam` = `PBT_APMSUSPEND` oder `PBT_APMRESUMEAUTOMATIC`). `test_native.py` nutzt sie sowie `WM_WTSSESSION_CHANGE` und `WM_ENDSESSION` an dieses Fenster.
+- **Leerlauf:** kein Timer, kein Polling; ein Timer läuft nur während einer Wiederholung oder des Nachmeldens. Gemessen (Host allein mit `--data` auf einem verborgenen Desktop): 8,1 MB Working Set mit 0.4.1; 0.5.0 10,5 MB Working Set und 1,9 MB private Bytes ohne Abo, unverändert nach 5 Meldungen; 0 ms CPU in 10 s. Der Rest ist gemeinsam genutzter DLL-Speicher des Fensters (user32/IMM32/MSCTF/uxtheme) sowie powrprof und wtsapi32.
 
 `POST /unlock` (= `/unlock/unlock`) verlangt im Body `{"response": sha256(secret + nonce)}` als Hex, höchstens ein Aufruf pro 60 s.
 

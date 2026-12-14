@@ -1,8 +1,9 @@
 // Host: HTTP über http.sys, Token, Challenge-Response, Rate-Limit, Add-ons. Wartet blockierend, kein Polling.
-//   GET  /status              {"plugins": {name: {"enabled": .., ...}}, "busy": [..], "info": "<16 Hex>"}
+//   GET  /status              {"plugins": {name: {"enabled": .., ...}}, "busy": [..], "info": "<16 Hex>", "push": "<16 Hex>" oder ""}
 //                             info: Prüfsumme von Add-on-Beschreibung und Version; ändert sie sich, holt Home Assistant /info neu
 //   GET  /info                {"id", "name", "version", "mac": [..], "addons": [{"name", "title", "title_en", "enabled", "actions", "sensors", "selects"}]}
 //                             Beschreibung für Home Assistant, startet keinen Add-on-Prozess. id: Hash der MachineGuid, nicht in der Config
+//   POST /subscribe          {"webhook_id": "<64 Hex>", "port": 8123} -> {"status": "subscribed"}; Ziel ist die IP der Anfrage (notify.cpp)
 //   GET  /challenge           {"nonce": ".."}  einmalig, nonce_ttl Sekunden gültig, eine neue ersetzt die alte
 //   POST /<add-on>/<aktion>   Antwort des Add-ons; bei run_as "user" sofort 202 started / 200 busy
 // Challenge-Antwort im Body: {"response": sha256(secret + nonce) als Hex}
@@ -38,7 +39,7 @@ static std::string random_hex() {
     if (BCryptGenRandom(nullptr, b, sizeof b, BCRYPT_USE_SYSTEM_PREFERRED_RNG)) { log("FEHLER: kein Zufall verfügbar"); ExitProcess(4); }
     return hex(b, sizeof b);
 }
-static std::string sha256(const std::string& s) {
+std::string sha256(const std::string& s) {
     unsigned char d[32];
     if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, (PUCHAR)s.data(), (ULONG)s.size(), d, sizeof d)) {
         log("FEHLER: SHA-256 nicht verfügbar");
@@ -247,6 +248,7 @@ static Reply status(const std::vector<Addon>& addons) {
     r.body["plugins"] = plugins;
     r.body["busy"] = busy;
     r.body["info"] = info_hash(addons);
+    r.body["push"] = notify_push();
     return r;
 }
 
@@ -385,6 +387,7 @@ static Reply handle(HANDLE q, const Request& rq) {   // der Token ist hier schon
         r.body["nonce"] = g_nonce;
         return r;
     }
+    if (rq.verb == HttpVerbPOST && rq.path == "/subscribe") return notify_subscribe(rq.ip, read_body(q, rq.id));   // kein Add-on heißt so: Aktionen haben immer einen zweiten Pfadteil
     auto addons = scan_addons();
     {
         Guard l(g_lock);
@@ -550,6 +553,7 @@ int run_host() {
     for (auto& a : addons) names += (names.empty() ? "" : ", ") + a.name;
     log("Start. Port " + port + ", Add-ons: " + (names.empty() ? "keine" : names));
     std::thread(watch_addons).detach();
+    notify_start();
     serve(q);
     return 0;
 }

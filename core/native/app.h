@@ -41,6 +41,12 @@ int run_setup(const Addon& a, const Vars& vars);   // "<exe> setup" mit eigenem 
 int run_hidden(std::wstring cmd);                 // Windows-Werkzeug ohne Fenster -> Exit-Code, -1 = nicht gestartet
 bool unpack_zip(const std::wstring& zip, const std::wstring& target);
 
+// notify.cpp: Meldungen an Home Assistant (Webhook)
+Reply notify_subscribe(const std::string& ip, const Json& body);   // POST /subscribe (Token ist geprüft): 200, 400 bei ungültigen Feldern
+std::string notify_push();                        // für /status: erste 16 Hex von sha256(Kennung), "" ohne Anmeldung
+void notify_start();                              // Abo laden, Ereignisse von Windows abonnieren, "changed" melden (Host gestartet)
+std::string sha256(const std::string& s);         // host.cpp: Hex
+
 // host.cpp, tray.cpp, setup.cpp, settings.cpp
 int run_host();
 bool read_config(const std::vector<Addon>& addons, Json& out, bool locked = false);   // config.json lesen, Standardwerte ergänzen (und speichern, wenn die Sperre frei ist; locked: Aufrufer hält sie); false = kaputt
