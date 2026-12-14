@@ -1,6 +1,6 @@
 # Änderungen
 
-## 0.4.0 – in Arbeit
+## 0.4.0 – 2026-12-14
 
 - `GET /info` (mit Token) beschreibt den PC für die Home-Assistant-Integration: feste Kennung (Hash der Windows-MachineGuid, nicht in `config.json`; bleibt bei Neuinstallation und neuem Token gleich, bei unlesbarer MachineGuid gilt der Computername), Computername, Version, MAC-Adressen echter Netzwerkkarten und je Add-on Titel, `enabled`, Aktionen, Anzeigen und Auswahlen. Startet keinen Add-on-Prozess.
 - `GET /status` meldet `info`: Kurzprüfsumme (16 Hex) von Add-on-Beschreibung und Version, ohne `enabled` und MACs. Home Assistant holt `/info` nur neu, wenn sie sich ändert. Ein Add-on-Manifest, in dem keine Aktion einen `title` hat (vor 0.4), steht in `/info` ohne Aktionen (keine kaputten Buttons); nach dem Aktualisieren des Add-ons erkennt Home Assistant das von selbst.
