@@ -5,6 +5,7 @@
   "setup_again": "PIN ändern…",
   "setup_file": "pin_file",
   "defaults": {"enabled": false, "pin_file": "C:\\ProgramData\\Poltergeist\\unlock.pin", "press_enter": false},
+  "settings": [{"key": "press_enter", "label": "Nach der PIN die Eingabetaste drücken"}],
   "actions": {"unlock": {"auth": "challenge", "rate_limit": 60}},
   "status": {"locked": {"process": "LogonUI.exe"}}
 }
