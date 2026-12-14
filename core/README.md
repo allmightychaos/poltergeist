@@ -47,7 +47,7 @@ Ist das Programm weg, aber Daten oder Add-ons da und `config.json` fehlt, sagt d
 aus `settings` im Manifest. Gespeichert wird nur, was geändert wurde, und nur mit gültigen Werten. Eine geänderte HA-Adresse stellt auch die Firewall-Regel um.
 Token und Geheimnis zeigt das Fenster nie. "Datei öffnen" öffnet `config.json` im Editor.
 
-Änderungen an `config.json` wirken sofort, nur `host` und `port` brauchen einen Neustart der Aufgabe "Poltergeist". Wer `config.json` ändert
+Änderungen an `config.json` wirken sofort, nur `host` und `port` brauchen einen Neustart der Aufgabe "Poltergeist". Per Skript bearbeitet muss `config.json` UTF-8 sein (kein ANSI; ungültiges UTF-8 gilt als beschädigt und wird nie überschrieben). Wer `config.json` ändert
 (Host, Setup, Einstellungsfenster, Aktualisieren), nimmt vorher die Sperrdatei `config.lock` im Datenordner, damit keine Änderung verloren geht.
 
 ## HTTP-API
@@ -56,8 +56,8 @@ Alle Aufrufe brauchen den Header `X-Token`. Die Strecke HA → PC ist unverschl�
 
 | Endpunkt | Antwort |
 |---|---|
-| `GET /status` | `{"plugins": {"unlock": {"enabled", "locked"}, …}, "busy": []}` |
-| `GET /info` | Beschreibung für Home Assistant (startet keinen Add-on-Prozess): `{"id", "name", "version", "mac": [..], "addons": [{"name", "title", "enabled", "actions": [{"name", "title", "icon", "auth"}], "sensors": [{"key", "title", "icon"}], "selects": [{"title", "icon", "action", "arg", "options", "value"}]}]}`. `id`: 32 Hex-Zeichen, einmal erzeugt und als `id` in `config.json` gespeichert. `name`: Computername. `mac`: aktive Ethernet-/WLAN-Karten mit IPv4-Gateway oder LAN-Adresse, klein mit Doppelpunkten; virtuelle (VPN, Hyper-V, VMware …) werden am Namen aussortiert. `icon`, `auth` (nur `challenge`), `sensors` und `selects` stehen nur, wenn vorhanden. |
+| `GET /status` | `{"plugins": {"unlock": {"enabled", "locked"}, …}, "busy": [], "info": "…"}`; `info`: 16 Hex-Zeichen, Prüfsumme der Add-on-Beschreibung (wie in `/info`, ohne `enabled` und MACs) und der Version. Ändert sie sich, holt Home Assistant `/info` neu. |
+| `GET /info` | Beschreibung für Home Assistant (startet keinen Add-on-Prozess): `{"id", "name", "version", "mac": [..], "addons": [{"name", "title", "enabled", "actions": [{"name", "title", "icon", "auth"}], "sensors": [{"key", "title", "icon"}], "selects": [{"title", "icon", "action", "arg", "options", "value"}]}]}`. `id`: die ersten 32 Hex-Zeichen von sha256("poltergeist" + MachineGuid) (`HKLM\SOFTWARE\Microsoft\Cryptography`; ist sie nicht lesbar, der Computername). Sie steht nicht in `config.json` und bleibt bei Neuinstallation und neuem Token gleich. `name`: Computername. `mac`: aktive Ethernet-/WLAN-Karten mit IPv4-Gateway oder LAN-Adresse, klein mit Doppelpunkten; virtuelle (VPN, Hyper-V, VMware …) werden am Namen aussortiert. `icon`, `auth` (nur `challenge`), `sensors` und `selects` stehen nur, wenn vorhanden. Ein Manifest, in dem keine Aktion einen `title` hat, ist von vor 0.4: `/info` listet das Add-on mit leeren `actions` (nach dem Aktualisieren des Add-ons ändert sich die Prüfsumme, Home Assistant holt es neu). |
 | `GET /challenge` | `{"nonce": ".."}`, gilt einmal und 30 s; eine neue ersetzt die alte |
 | `POST /<add-on>/<aktion>` | Antwort des Add-ons; in der Benutzersitzung `202 started` / `200 busy`; sonst `403`, `404`, `429` |
 
@@ -200,6 +200,8 @@ script:
       - delay: 10   # Desktop fertig laden lassen
       - action: rest_command.poltergeist_gw2_start
 ```
+
+**Aufwecken und Netzwerkkarte:** Home Assistant fragt den PC regelmäßig ab (alle 60 s, ohne Antwort alle 15 s). Manche Netzwerkkarten wecken den PC aus dem Standby, wenn solche Pakete eintreffen. Abhilfe: Geräte-Manager → Netzwerkadapter → Karte → Energieverwaltung → "Nur Magic Packet kann Computer aus dem Ruhezustand aktivieren". Noch nicht auf dem PC des Entwicklers getestet.
 
 **Unverifiziert (in HA zu prüfen):** dass `rest_command` die Antwort per `response_variable` liefert (`.status`, `.content`), dass
 `continue_on_error` bei Verbindungsfehlern greift und ob `rest_command` bei HTTP 403/429 die Antwort zurückgibt oder einen Fehler wirft.

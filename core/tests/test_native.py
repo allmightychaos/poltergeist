@@ -40,6 +40,25 @@ def build_fake():
     return out / "fake.exe"
 
 
+def remove_tree(path, seconds=10):
+    """Ordner löschen. Ein Add-on-Prozess (fake.exe) überlebt den gekillten Host noch bis zu 3 s und hält dann die exe gesperrt:
+    solange wiederholen, danach klar scheitern statt den Ordner stehen zu lassen (sonst scheitert jeder folgende Test)."""
+    end = time.time() + seconds
+    while path.exists():
+        shutil.rmtree(path, ignore_errors=True)
+        if path.exists():
+            if time.time() > end:
+                raise AssertionError(f"{path} lässt sich nicht löschen, Reste: {[str(p.relative_to(path)) for p in path.rglob('*')]}. "
+                                     "Läuft noch ein fake.exe oder eine zweite Kopie der Tests?")
+            time.sleep(0.2)
+
+
+def machine_id():   # wie im Host: die ersten 32 Hex von sha256("poltergeist" + MachineGuid)
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as k:
+        return hashlib.sha256(("poltergeist" + winreg.QueryValueEx(k, "MachineGuid")[0]).encode()).hexdigest()[:32]
+
+
 def host_mutex():   # läuft ein Host (der Test-Host oder ein echter)? Dieselbe Prüfung wie im Tray
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.OpenMutexW.restype = wintypes.HANDLE
@@ -60,8 +79,8 @@ class Native(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         # Die exe läuft am Build-Ort: nur dort gilt eine Ausnahme im Virenschutz. Der Add-on-Ordner liegt daneben.
         self.addons, self.data = EXE.parent / "addons", self.dir / "data"
-        shutil.rmtree(self.addons, ignore_errors=True)
-        self.addCleanup(shutil.rmtree, self.addons, ignore_errors=True)
+        remove_tree(self.addons)
+        self.addCleanup(remove_tree, self.addons)   # läuft nach stop(): erst der Host, dann die Ordner
         self.data.mkdir()
         self.write_addon(self.addons / "fake")
         self.config({"host": "127.0.0.1", "port": PORT, "token": "tok", "secret": "geheim", "eigenes": 0.50,
@@ -124,6 +143,7 @@ class Native(unittest.TestCase):
 
     def test_status_und_config_ergaenzt(self):
         code, s = self.req("GET", "/status?x=1")
+        self.assertRegex(s.pop("info"), "^[0-9a-f]{16}$")
         self.assertEqual((code, s), (200, {"plugins": {"fake": {"enabled": True, "laeuft": True, "fehlt": False, "farbe": "blau"}}, "busy": []}))
         c = self.config()
         self.assertEqual((c["plugins"]["fake"], c["token"], c["eigenes"], c["port"]), ({"farbe": "rot", "enabled": True}, "tok", 0.5, PORT))
@@ -132,7 +152,9 @@ class Native(unittest.TestCase):
         c = self.config()
         c["plugins"]["fake"]["enabled"] = False
         self.config(c)
-        self.assertEqual(self.req("GET", "/status"), (200, {"plugins": {"fake": {"enabled": False, "laeuft": True, "fehlt": False}}, "busy": []}))
+        code, s = self.req("GET", "/status")
+        del s["info"]
+        self.assertEqual((code, s), (200, {"plugins": {"fake": {"enabled": False, "laeuft": True, "fehlt": False}}, "busy": []}))
         c["plugins"]["fake"]["enabled"] = True
         self.config(c)
         self.assertEqual(self.req("GET", "/status")[1]["plugins"]["fake"]["farbe"], "blau")
@@ -444,7 +466,8 @@ class Native(unittest.TestCase):
         self.assertTrue(re.fullmatch("[0-9a-f]{32}", i["id"]), i["id"])
         self.assertEqual((i["name"], i["version"]), (os.environ["COMPUTERNAME"], "0.4.0"))
         self.assertTrue(all(re.fullmatch("([0-9a-f]{2}:){5}[0-9a-f]{2}", m) for m in i["mac"]), i["mac"])
-        self.assertEqual(i["id"], self.config()["id"])
+        self.assertEqual(i["id"], machine_id())
+        self.assertNotIn("id", self.config())   # die Kennung kommt nicht aus der Config
         names = [a["name"] for a in i["addons"]]
         self.assertEqual(names, ["fake", "falsch", "zeig"])
         a = {x["name"]: x for x in i["addons"]}
@@ -465,12 +488,34 @@ class Native(unittest.TestCase):
         self.start()
         self.assertEqual(self.info()["id"], i["id"])                  # die Kennung bleibt
 
-    def test_info_ohne_config_id_wird_ergaenzt_und_bleibt(self):
-        c = self.config()
-        c.pop("id", None)
-        self.config(c)
+    def test_id_kommt_aus_der_machine_guid_nicht_aus_der_config(self):
         i = self.info()["id"]
-        self.assertEqual(self.config()["id"], i)
+        self.assertEqual(i, machine_id())
+        self.config({**self.config(), "id": "x" * 32, "token": "neu", "secret": "neu"})   # alter Eintrag, neuer Token und Geheimnis
+        self.req("GET", "/status")   # der Host liest die Config bei einer Anfrage neu (der Token gilt ab der nächsten)
+        self.assertEqual(self.req("GET", "/info", token="neu")[1]["id"], i)
+
+    def test_status_info_aendert_sich_nur_mit_der_beschreibung(self):
+        h = lambda: self.req("GET", "/status")[1]["info"]
+        first = h()
+        self.assertEqual(h(), first)
+        c = self.config()
+        c["plugins"]["fake"]["enabled"] = False
+        self.config(c)
+        self.assertEqual(h(), first)   # ein/aus gehört nicht dazu
+        self.write_addon(self.addons / "neu", {**MANIFEST, "title": "Neu"})
+        second = h()
+        self.assertNotEqual(second, first)
+        (self.addons / "neu" / "addon.json").write_text(json.dumps({**MANIFEST, "title": "Neu2"}), encoding="utf-8")
+        self.assertNotEqual(h(), second)
+
+    def test_manifest_ohne_titel_ist_von_vor_0_4_und_hat_keine_aktionen_in_info(self):
+        self.assertEqual({a["name"]: a["actions"] for a in self.info()["addons"]}, {"fake": []})   # MANIFEST: keine Aktion mit title
+        before = self.req("GET", "/status")[1]["info"]
+        self.assertEqual(self.req("POST", "/fake/echo")[0], 200)                                      # aufrufbar bleibt sie
+        (self.addons / "fake" / "addon.json").write_text(json.dumps({**MANIFEST, "actions": {"echo": {"title": "Echo"}, "late": {}}}), encoding="utf-8")
+        self.assertEqual(self.info()["addons"][0]["actions"], [{"name": "echo", "title": "Echo"}, {"name": "late", "title": "late"}])
+        self.assertNotEqual(self.req("GET", "/status")[1]["info"], before)   # nach dem Aktualisieren des Add-ons holt HA /info neu
 
     def test_kaputtes_manifest_wird_uebersprungen(self):
         d = self.addons / "kaputt"

@@ -1,7 +1,8 @@
 // Host: HTTP über http.sys, Token, Challenge-Response, Rate-Limit, Add-ons. Wartet blockierend, kein Polling.
-//   GET  /status              {"plugins": {name: {"enabled": .., ...}}, "busy": [..]}
+//   GET  /status              {"plugins": {name: {"enabled": .., ...}}, "busy": [..], "info": "<16 Hex>"}
+//                             info: Prüfsumme von Add-on-Beschreibung und Version; ändert sie sich, holt Home Assistant /info neu
 //   GET  /info                {"id", "name", "version", "mac": [..], "addons": [{"name", "title", "enabled", "actions", "sensors", "selects"}]}
-//                             Beschreibung für Home Assistant, startet keinen Add-on-Prozess
+//                             Beschreibung für Home Assistant, startet keinen Add-on-Prozess. id: Hash der MachineGuid, nicht in der Config
 //   GET  /challenge           {"nonce": ".."}  einmalig, nonce_ttl Sekunden gültig, eine neue ersetzt die alte
 //   POST /<add-on>/<aktion>   Antwort des Add-ons; bei run_as "user" sofort 202 started / 200 busy
 // Challenge-Antwort im Body: {"response": sha256(secret + nonce) als Hex}
@@ -51,6 +52,28 @@ static bool same(const std::string& a, const std::string& b) {   // Laufzeit hä
     return !x;
 }
 
+// Feste Kennung dieses PCs für Home Assistant: aus der MachineGuid von Windows, nicht aus der Config. Sie übersteht eine Neuinstallation
+// und einen neuen Token. Ist die MachineGuid nicht lesbar, gilt der Computername.
+static std::string machine_id() {
+    static const std::string id = [] {
+        wchar_t g[128] = {};
+        DWORD n = sizeof g - sizeof(wchar_t), type = 0;
+        HKEY k;
+        std::string src;
+        if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", 0, KEY_READ | KEY_WOW64_64KEY, &k)) {
+            if (!RegQueryValueExW(k, L"MachineGuid", nullptr, &type, (LPBYTE)g, &n) && type == REG_SZ) src = narrow(g);
+            RegCloseKey(k);
+        }
+        if (src.empty()) {
+            wchar_t pc[MAX_COMPUTERNAME_LENGTH + 1];
+            DWORD m = MAX_COMPUTERNAME_LENGTH + 1;
+            if (GetComputerNameW(pc, &m)) src = narrow(std::wstring(pc, m));
+        }
+        return sha256("poltergeist" + src).substr(0, 32);
+    }();
+    return id;
+}
+
 // Config neu lesen und fehlende Standardwerte ergänzen. Änderungen wirken dadurch ohne Neustart (außer host/port).
 // Eine kaputte Datei wird nie überschrieben: dann gilt die letzte gültige Fassung weiter. Fehlt die Datei bei laufendem Host, wird sie
 // aus der letzten gültigen Fassung wiederhergestellt (gleicher Token und Geheimnis); neue entstehen nur ohne eine solche (erster Start;
@@ -73,7 +96,6 @@ static bool read_fill(const std::vector<Addon>& addons, Json& out, bool& changed
     def("port", Json::number(8766));
     if (c.str("token").empty()) c["token"] = random_hex();     // Header X-Token
     if (c.str("secret").empty()) c["secret"] = random_hex();   // Geheimnis der Challenge-Antwort, geht nie über die Leitung
-    if (c.str("id").empty()) c["id"] = random_hex();           // feste Kennung dieses PCs für Home Assistant
     def("nonce_ttl", Json::number(30));
     Json alias = Json::object();
     alias["/unlock"] = "/unlock/unlock";
@@ -138,6 +160,58 @@ static Vars make_vars(const Addon& a, const Json* body) {
 static Reply error(int code, const char* msg) { Reply r; r.code = code; r.body["error"] = msg; return r; }
 static Reply state(int code, const char* msg) { Reply r; r.code = code; r.body["status"] = msg; return r; }
 
+// Beschreibung für Home Assistant. Nur ausgewählte Felder der Manifeste (nie Standard- oder Einstellungswerte); versteckte Aktionen fehlen.
+// Ein Manifest, in dem keine Aktion einen "title" hat, ist von vor 0.4: seine Aktionen stehen nicht drin (kein kaputter Button in HA).
+// Ein ungültiges Manifest hat scan_addons() schon übersprungen; unerwartete Typen darin werden hier ignoriert.
+static void put(Json& to, const Json& from, const char* key) {
+    std::string v = from.str(key);
+    if (!v.empty()) to[key] = v;
+}
+static Json describe(const std::vector<Addon>& addons) {
+    Json list = Json::array();
+    for (auto& a : addons) {
+        Json o = Json::object(), acts = Json::array(), sensors = Json::array(), selects = Json::array();
+        o["name"] = a.name;
+        o["title"] = a.manifest.str("title", a.name);
+        auto ac = a.manifest.find("actions");
+        bool v04 = ac && std::any_of(ac->a.begin(), ac->a.end(), [](const Json& d) { return d.find("title"); });   // ohne Titel: Manifest vor 0.4
+        if (ac && ac->type == Json::Obj && v04)
+            for (size_t i = 0; i < ac->k.size(); i++) {
+                const Json& d = ac->a[i];
+                if (d.flag("hidden", false)) continue;
+                Json x = Json::object();
+                x["name"] = ac->k[i];
+                x["title"] = d.str("title", ac->k[i]);
+                put(x, d, "icon");
+                if (d.str("auth", "token") != "token") x["auth"] = "challenge";
+                acts.a.push_back(std::move(x));
+            }
+        if (auto m = a.manifest.find("sensors"); m && m->type == Json::Obj)
+            for (size_t i = 0; i < m->k.size(); i++) {
+                Json x = Json::object();
+                x["key"] = m->k[i];
+                x["title"] = m->a[i].str("title", m->k[i]);
+                put(x, m->a[i], "icon");
+                sensors.a.push_back(std::move(x));
+            }
+        if (auto m = a.manifest.find("selects"); m && m->type == Json::Arr)
+            for (auto& d : m->a) {
+                Json x = Json::object();
+                put(x, d, "title");
+                put(x, d, "icon");
+                for (auto f : { "action", "arg", "options", "value" }) put(x, d, f);
+                if (x.find("action") && x.find("arg") && x.find("options") && x.find("value")) selects.a.push_back(std::move(x));
+            }
+        o["actions"] = acts;
+        if (!sensors.a.empty()) o["sensors"] = sensors;
+        if (!selects.a.empty()) o["selects"] = selects;
+        list.a.push_back(std::move(o));
+    }
+    return list;
+}
+// Kurzprüfsumme für /status: ändert sie sich, holt Home Assistant /info neu. Ohne "enabled" und ohne MACs.
+static std::string info_hash(const std::vector<Addon>& addons) { return sha256(std::string(APP_VERSION) + describe(addons).dump()).substr(0, 16); }
+
 static Reply status(const std::vector<Addon>& addons) {
     Json plugins = Json::object(), busy = Json::array();
     std::vector<std::wstring> running = process_names();   // einmal je Anfrage
@@ -168,6 +242,7 @@ static Reply status(const std::vector<Addon>& addons) {
     r.code = 200;
     r.body["plugins"] = plugins;
     r.body["busy"] = busy;
+    r.body["info"] = info_hash(addons);
     return r;
 }
 
@@ -203,61 +278,18 @@ static Json macs() {
     return out;
 }
 
-// Beschreibung für Home Assistant. Nur ausgewählte Felder der Manifeste (nie Standard- oder Einstellungswerte); versteckte Aktionen fehlen.
-// Ein ungültiges Manifest hat scan_addons() schon übersprungen; unerwartete Typen darin werden hier ignoriert.
-static void put(Json& to, const Json& from, const char* key) {
-    std::string v = from.str(key);
-    if (!v.empty()) to[key] = v;
-}
 static Reply info(const std::vector<Addon>& addons) {
-    Json list = Json::array();
-    for (auto& a : addons) {
-        Json o = Json::object(), acts = Json::array(), sensors = Json::array(), selects = Json::array();
-        o["name"] = a.name;
-        o["title"] = a.manifest.str("title", a.name);
-        {
-            Guard l(g_lock);
-            o["enabled"] = g_cfg["plugins"][a.name].flag("enabled", false);
-        }
-        if (auto m = a.manifest.find("actions"); m && m->type == Json::Obj)
-            for (size_t i = 0; i < m->k.size(); i++) {
-                const Json& d = m->a[i];
-                if (d.flag("hidden", false)) continue;
-                Json x = Json::object();
-                x["name"] = m->k[i];
-                x["title"] = d.str("title", m->k[i]);
-                put(x, d, "icon");
-                if (d.str("auth", "token") != "token") x["auth"] = "challenge";
-                acts.a.push_back(std::move(x));
-            }
-        if (auto m = a.manifest.find("sensors"); m && m->type == Json::Obj)
-            for (size_t i = 0; i < m->k.size(); i++) {
-                Json x = Json::object();
-                x["key"] = m->k[i];
-                x["title"] = m->a[i].str("title", m->k[i]);
-                put(x, m->a[i], "icon");
-                sensors.a.push_back(std::move(x));
-            }
-        if (auto m = a.manifest.find("selects"); m && m->type == Json::Arr)
-            for (auto& d : m->a) {
-                Json x = Json::object();
-                put(x, d, "title");
-                put(x, d, "icon");
-                for (auto f : { "action", "arg", "options", "value" }) put(x, d, f);
-                if (x.find("action") && x.find("arg") && x.find("options") && x.find("value")) selects.a.push_back(std::move(x));
-            }
-        o["actions"] = acts;
-        if (!sensors.a.empty()) o["sensors"] = sensors;
-        if (!selects.a.empty()) o["selects"] = selects;
-        list.a.push_back(std::move(o));
+    Json list = describe(addons);
+    for (size_t i = 0; i < addons.size(); i++) {
+        Guard l(g_lock);
+        list.a[i]["enabled"] = g_cfg["plugins"][addons[i].name].flag("enabled", false);
     }
     wchar_t pc[MAX_COMPUTERNAME_LENGTH + 1];
     DWORD n = MAX_COMPUTERNAME_LENGTH + 1;
     if (!GetComputerNameW(pc, &n)) n = 0;
     Reply r;
     r.code = 200;
-    Guard l(g_lock);
-    r.body["id"] = g_cfg.str("id");
+    r.body["id"] = machine_id();
     r.body["name"] = narrow(std::wstring(pc, n));
     r.body["version"] = APP_VERSION;
     r.body["mac"] = macs();

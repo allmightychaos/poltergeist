@@ -73,7 +73,7 @@ static void start_stop(HWND w) {
     }).detach();
 }
 
-// "--copy code" mit Adminrechten starten; bei Erfolg (WM_COPY_DONE, wp = 0) sagt das Tray, wohin der Code gehört (den Code selbst zeigt es nie)
+// "--copy code" mit Adminrechten starten; bei Erfolg (WM_COPY_DONE, wp = 0) sagt das Tray, wohin der Code gehört (den Code selbst zeigt es nie), sonst meldet es den Fehler
 static void start_copy_code(HWND w) {
     std::wstring self = exe_path();
     SHELLEXECUTEINFOW x = { sizeof x };
@@ -168,6 +168,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_COPY_DONE:
         if (!wp) notify(APP_NAME, L"Verbindungscode kopiert. Füge ihn in Home Assistant ein: Integration Poltergeist, PC hinzufügen.", NIIF_INFO);
+        else notify(APP_NAME, L"Der Verbindungscode konnte nicht kopiert werden", NIIF_ERROR);
         return 0;
     case WM_SETUP_DONE: {   // 0 = eingerichtet, 1 = abgebrochen, sonst Fehler
         auto title = (std::wstring*)lp;
@@ -351,15 +352,20 @@ int copy_secret(const std::string& key) {
     }
     std::wstring v = widen(value);
     HWND w = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);
-    if (!OpenClipboard(w)) return 1;
+    if (!w) return 1;
+    if (!OpenClipboard(w)) { DestroyWindow(w); return 1; }
+    int rc = 1;
     EmptyClipboard();
     HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (v.size() + 1) * sizeof(wchar_t));
-    memcpy(GlobalLock(h), v.c_str(), (v.size() + 1) * sizeof(wchar_t));
-    GlobalUnlock(h);
-    SetClipboardData(CF_UNICODETEXT, h);
-    // nicht in den Zwischenablageverlauf (Win+V) und nicht in die Cloud
-    HGLOBAL x = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4);
-    SetClipboardData(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), x);
+    void* p = h ? GlobalLock(h) : nullptr;
+    if (p) { memcpy(p, v.c_str(), (v.size() + 1) * sizeof(wchar_t)); GlobalUnlock(h); }
+    if (p && SetClipboardData(CF_UNICODETEXT, h)) {
+        // nicht in den Zwischenablageverlauf (Win+V) und nicht in die Cloud; gelingt das nicht, bleibt der Code nicht in der Zwischenablage
+        HGLOBAL x = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4);
+        if (x && SetClipboardData(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), x)) rc = 0;
+        else { if (x) GlobalFree(x); EmptyClipboard(); }
+    } else if (h) GlobalFree(h);   // nach SetClipboardData gehört das Handle der Zwischenablage
     CloseClipboard();
-    return 0;
+    DestroyWindow(w);
+    return rc;
 }
