@@ -126,8 +126,6 @@ am PC arbeitet. Am Ende steht, wie viele Fenster trotzdem auf dem sichtbaren Des
 `py ..\core\tests\unsichtbar.py -m unittest tests.test_pin_dialog` im Ordner `unlock`. Immer nur ein Lauf gleichzeitig.
 API lokal prüfen (Admin-PowerShell): `scripts\test-api.ps1`.
 
-`poltergeist/`, `run.py`, `build.ps1`, `scripts/install.ps1` und `tests/test_host.py` sind die abgelöste Python-Fassung.
-
 ## Home Assistant
 
 `secrets.yaml` (Werte aus dem Tray; `poltergeist_secret` ist das **Geheimnis**, nie das Token):
