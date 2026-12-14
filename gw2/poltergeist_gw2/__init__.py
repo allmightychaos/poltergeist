@@ -39,11 +39,14 @@ def _user32():
         ctypes.windll.shcore.SetProcessDpiAwareness(2)  # echte Pixelkoordinaten
     except Exception:
         ctypes.windll.user32.SetProcessDPIAware()
-    return ctypes.WinDLL("user32", use_last_error=True)
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    u.GetForegroundWindow.restype = ctypes.c_void_p   # 64-Bit-Handle nicht auf int kürzen
+    return u
 
 
 def _gw2_windows(user32):
-    """Sichtbare Fenster mit Titel, die zu Gw2-64.exe gehören (Launcher / Spiel)."""
+    """Sichtbare Launcher-/Spielfenster: das Programm ist Gw2-64.exe. Lässt sich der Prozess nicht öffnen (andere Rechte), zählt nur
+    ein Fenster, dessen Titel genau "Guild Wars 2" ist. Nie Browser-Tabs oder Ordner, die nur so heißen."""
     from ctypes import wintypes
     kernel32 = ctypes.windll.kernel32
     kernel32.OpenProcess.restype = wintypes.HANDLE
@@ -55,35 +58,64 @@ def _gw2_windows(user32):
             return True
         title = ctypes.create_unicode_buffer(256)
         user32.GetWindowTextW(hwnd, title, 256)
-        if "guild wars 2" in title.value.lower():  # Titel reicht; der Prozess-Zugriff scheitert bei anderen Rechten
-            found.append(hwnd)
-            return True
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         h = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
         if h:
             buf = ctypes.create_unicode_buffer(520)
             size = wintypes.DWORD(520)
-            if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) and buf.value.lower().endswith("gw2-64.exe"):
+            if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) and buf.value.lower().endswith("\\gw2-64.exe"):
                 found.append(hwnd)
             kernel32.CloseHandle(h)
+        elif title.value.strip().lower() == "guild wars 2":
+            found.append(hwnd)
         return True
 
     user32.EnumWindows(cb, 0)
     return found
 
 
+_own = [0]   # Tick (GetTickCount) der letzten eigenen Eingabe bzw. beim Start: alles Spätere kommt vom Nutzer
+
+
+def _tick():
+    return ctypes.windll.kernel32.GetTickCount() & 0xFFFFFFFF
+
+
+def last_input(user32):
+    """Tick der letzten Eingabe (Tastatur/Maus) in dieser Sitzung, None wenn unbekannt."""
+    from ctypes import wintypes
+
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+    info = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO))
+    return info.dwTime if user32.GetLastInputInfo(ctypes.byref(info)) else None
+
+
+def user_active(user32, mouse):
+    """Nutzer am PC? Maus woanders als von uns zurückgelassen, oder eine Eingabe, die nicht von uns stammt."""
+    if not _same(cursor_pos(user32), mouse):
+        return True
+    li = last_input(user32)
+    d = None if li is None else (li - _own[0]) & 0xFFFFFFFF
+    return d is not None and 100 < d < 0x80000000
+
+
 def focus_gw2(user32, log):
-    """Launcher-Fenster wiederherstellen und nach vorne holen (auch über andere Apps)."""
+    """Launcher-Fenster wiederherstellen und nach vorne holen (auch über andere Apps). Steht es schon vorn, passiert nichts
+    (kein Alt-Tipp). -> True, wenn es ein Fenster gibt."""
     try:
-        for hwnd in _gw2_windows(user32):
+        wins = _gw2_windows(user32)
+        for hwnd in wins:
+            fg = user32.GetForegroundWindow()
+            if fg and (fg & 0xFFFFFFFF) == (hwnd & 0xFFFFFFFF):
+                continue
             if user32.IsIconic(hwnd):
                 user32.ShowWindow(hwnd, 9)  # SW_RESTORE
             user32.keybd_event(0x12, 0, 0, 0)  # Alt kurz tippen: umgeht die Foreground-Sperre
             user32.keybd_event(0x12, 0, 2, 0)
             user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0003)  # HWND_TOPMOST, NOMOVE|NOSIZE
             user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0003)  # HWND_NOTOPMOST
-            fg = user32.GetForegroundWindow()
             fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
             my_tid = ctypes.windll.kernel32.GetCurrentThreadId()
             if fg_tid and fg_tid != my_tid:
@@ -92,8 +124,11 @@ def focus_gw2(user32, log):
             user32.BringWindowToTop(hwnd)
             if fg_tid and fg_tid != my_tid:
                 user32.AttachThreadInput(my_tid, fg_tid, False)
+            _own[0] = _tick()
+        return bool(wins)
     except Exception as e:  # noqa: BLE001
         log(f"Fenster nach vorne holen fehlgeschlagen: {e!r}")
+        return False
 
 
 def load_template(path):
@@ -146,6 +181,7 @@ def click(user32, x, y, log=None):
     user32.mouse_event(0x0002, 0, 0, 0, 0)  # left down
     time.sleep(0.05)
     user32.mouse_event(0x0004, 0, 0, 0, 0)  # left up
+    _own[0] = _tick()
     return True
 
 
@@ -170,7 +206,7 @@ def _templates(cfg):
 
 
 def run_sequence(cfg, log):
-    """-> "ok" | "already-running" | "timeout-login" | Ergebnis von wait_play"""
+    """-> "ok" | "already-running" | "timeout-login" | "click-failed" | Ergebnis von wait_play"""
     user32 = _user32()
     thr = cfg["threshold"]
     tpl = _templates(cfg)
@@ -179,24 +215,33 @@ def run_sequence(cfg, log):
         log("Gw2-64.exe läuft bereits -> nichts zu tun")
         return "already-running"
 
+    li = last_input(user32)   # alles bis jetzt (auch die PIN-Eingabe beim Entsperren) zählt nicht als Nutzer
+    _own[0] = _tick() if li is None else li
     exe = Path(cfg["gw2_exe"])
     log(f"Starte {exe}")
     subprocess.Popen([str(exe)], cwd=str(exe.parent))
     time.sleep(3)
 
-    # Phase 1: auf "Anmelden" ODER "Spielen" warten (bei Auto-Login kann Anmelden entfallen)
-    deadline = time.time() + cfg["login_timeout"]
+    # Phase 1: auf "Anmelden" ODER "Spielen" warten (bei Auto-Login kann Anmelden entfallen).
+    # Das Fenster kommt beim Erscheinen und vor dem Klick nach vorn. Dazwischen nur, solange niemand am PC ist: nach einem Kaltstart
+    # legen sich andere Programme darüber (steht es schon vorn, tut focus_gw2 nichts).
+    deadline = _now() + cfg["login_timeout"]
     stage = None
-    while time.time() < deadline:
-        focus_gw2(user32, log)
+    shown = False
+    mouse = cursor_pos(user32)
+    while _now() < deadline:
+        if not shown or not user_active(user32, mouse):
+            shown = focus_gw2(user32, log) or shown
         time.sleep(0.3)
         r = scan(user32, tpl)
         if r["login"][0] >= thr:
+            focus_gw2(user32, log)
             log(f"Anmelden gefunden (score {r['login'][0]:.2f}) -> klicke")
-            click(user32, *r["login"][1], log=log)
-            stage = "login"
-            break
-        if r["play"][0] >= thr:
+            if click(user32, *r["login"][1], log=log):
+                stage = "login"
+                break
+            log("Klick auf Anmelden nicht möglich -> neuer Versuch")
+        elif r["play"][0] >= thr:
             log(f"Spielen schon sichtbar (score {r['play'][0]:.2f}) -> kein Login nötig")
             stage = "play"
             break
@@ -213,38 +258,47 @@ def run_sequence(cfg, log):
 
 def wait_play(user32, cfg, log, tpl, stage):
     """Phase 2. "Anmelden" wird höchstens zweimal geklickt, danach je 20 s Wartezeit. Das Fenster steht nach dem
-    Klick schon vorn: kein focus_gw2, solange "Anmelden" sichtbar ist oder die Maus bewegt wurde (Nutzer am PC).
-    -> "ok" | "timeout-play" | "closed" | "user-active" | "login-failed" """
+    Klick schon vorn: kein focus_gw2, solange "Anmelden" sichtbar ist oder der Nutzer am PC ist (Maus oder Tastatur).
+    -> "ok" | "timeout-play" | "closed" | "user-active" | "login-failed" | "click-failed" """
     thr = cfg["threshold"]
     clicks = 1 if stage == "login" else 0
     mouse = cursor_pos(user32)   # hier haben wir die Maus nach dem Klick zurückgelassen
     attempt_end = _now() + LOGIN_WAIT
     deadline = _now() + cfg["play_timeout"]
     login_visible = clicks > 0
+    gone = 0
     while _now() < deadline:
         if not gw2_running():
-            log("Gw2-64.exe wurde beendet -> Abbruch")
-            return "closed"
-        moved = not _same(cursor_pos(user32), mouse)
-        if not moved and not login_visible:
+            gone += 1
+            if gone >= 2:   # einmal "nicht da" kann ein Fehlgriff der Prozessliste sein
+                log("Gw2-64.exe wurde beendet -> Abbruch")
+                return "closed"
+            time.sleep(POLL)
+            continue
+        gone = 0
+        active = user_active(user32, mouse)
+        if not active and not login_visible:
             focus_gw2(user32, log)
         time.sleep(0.3)
         r = scan(user32, tpl)
         if r["play"][0] >= thr:
             log(f"Spielen gefunden (score {r['play'][0]:.2f}) -> klicke")
-            click(user32, *r["play"][1], log=log)
-            return "ok"
+            if click(user32, *r["play"][1], log=log):
+                return "ok"
+            log("Klick auf Spielen nicht möglich -> Abbruch")
+            return "click-failed"
         login_visible = stage == "login" and r["login"][0] >= thr
         if login_visible and _now() >= attempt_end:
             if clicks >= 2:
                 log("Anmeldung fehlgeschlagen: Im Launcher ist kein Passwort gespeichert oder es wurde abgelehnt. "
                     "Melde dich einmal im Launcher selbst an (Passwort speichern lassen).")
                 return "login-failed"
-            if moved:
-                log("Maus wurde bewegt -> du bist am PC, kein weiterer Klick auf Anmelden")
+            if active:
+                log("Nutzer ist am PC (Maus oder Tastatur) -> kein weiterer Klick auf Anmelden")
                 return "user-active"
             log("Anmelden noch sichtbar -> klicke noch einmal")
-            click(user32, *r["login"][1], log=log)
+            if not click(user32, *r["login"][1], log=log):
+                return "click-failed"
             clicks += 1
             mouse = cursor_pos(user32)
             attempt_end = _now() + LOGIN_WAIT

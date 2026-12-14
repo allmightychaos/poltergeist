@@ -16,8 +16,10 @@ Einstellungen (`plugins.gw2` in der `config.json`): `enabled`, `gw2_exe` (Standa
 `images_dir`, `threshold` (0,80), `login_timeout` (120 s), `play_timeout` (180 s). HA-YAML für `/gw2/start`: `../core/README.md`.
 
 Anmelden: "Anmelden" wird höchstens zweimal geklickt, je 20 s Wartezeit auf "Spielen" (ohne das Fenster nach vorn zu holen). Bleibt der Button, endet der
-Lauf mit `login-failed` (im Launcher einmal von Hand anmelden und das Passwort speichern); wurde die Maus bewegt, mit `user-active`; schließt jemand das
-Spiel, mit `closed`. Danach wartet es bis `play_timeout` auf "Spielen" (z. B. bei Updates).
+Lauf mit `login-failed` (im Launcher einmal von Hand anmelden und das Passwort speichern); wurde die Maus bewegt oder eine Taste gedrückt (nicht vom Add-on selbst,
+auch nicht beim Entsperren davor), mit `user-active`, ohne weiter Fokus zu nehmen; schließt jemand das Spiel (zweimal hintereinander nicht gefunden), mit `closed`.
+Als Fenster zählt nur der Launcher/das Spiel (Prozess `Gw2-64.exe`, ersatzweise Titel genau "Guild Wars 2"), es kommt höchstens zweimal in Phase 1 nach vorn
+und gar nicht, wenn es schon vorn steht. Scheitert ein Klick, endet der Lauf mit `click-failed` (bei "Anmelden" in Phase 1 nach Ablauf von `login_timeout` mit `timeout-login`). Danach wartet es bis `play_timeout` auf "Spielen" (z. B. bei Updates).
 
 Bauen: `.\build-addon.ps1`, Ergebnis ist eine Zip zum Hinzufügen über das Tray (rund 72 MB wegen Python und OpenCV). Den Ablauf ohne Klicks prüft
 die Aktion `diag` (loggt Rechte, Desktop, Cursor).
