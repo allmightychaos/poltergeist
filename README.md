@@ -16,7 +16,7 @@ English · [Deutsch](README.de.md)
 </div>
 
 > [!NOTE]
-> The program (tray menu, setup) is **German only** so far. English is planned for 0.6, so this README gives the German labels with a translation. Tested on Windows 11.
+> The program (tray menu, setup, settings) is in **English or German**, following the Windows display language of the signed-in user (German → German, anything else → English). Tested on Windows 11.
 
 ## Features
 
@@ -30,12 +30,12 @@ Powering the PC on stays the job of Home Assistant (Wake-on-LAN or a smart plug)
 ## Quick start
 
 1. Download `Poltergeist-Setup.exe` and the add-on zips you want from [Releases](https://github.com/allmightychaos/poltergeist/releases). Open the setup.
-2. Enter the **local IP address of Home Assistant**, click "Installieren" ("Install") and confirm the Windows prompt. Only this address may reach the PC afterwards.
-3. Tray icon (ghost next to the clock) → **"Add-on hinzufügen…"** ("Add add-on") and pick the zips.
-4. Only for `unlock`: tray icon → **"Entsperren: PIN hinterlegen…"** ("Unlock: store PIN"). Real PINs are typed by you on your PC, nobody else sees them.
-5. Tray icon → **"Verbindungscode kopieren"** ("Copy connection code") and paste it into the [Home Assistant integration](https://github.com/allmightychaos/poltergeist-ha).
+2. Enter the **local IP address of Home Assistant**, click "Install" and confirm the Windows prompt. Only this address may reach the PC afterwards.
+3. Tray icon (ghost next to the clock) → **"Add add-on…"** and pick the zips.
+4. Only for `unlock`: tray icon → **"Unlock: Set PIN…"**. Real PINs are typed by you on your PC, nobody else sees them.
+5. Tray icon → **"Copy connection code"** and paste it into the [Home Assistant integration](https://github.com/allmightychaos/poltergeist-ha).
 
-Settings (HA address, add-ons on or off): tray icon → "Einstellungen…" ("Settings"). To update, run the new setup again, the HA address is kept.
+Settings (HA address, add-ons on or off): tray icon → "Settings…". To update, run the new setup again, the HA address is kept.
 
 ## Add-ons
 
@@ -44,7 +44,7 @@ Settings (HA address, add-ons on or off): tray icon → "Einstellungen…" ("Set
 | [`unlock`](unlock/) | Types the Windows Hello PIN on the lock screen. Off by default; storing the PIN turns it on. |
 | [`power`](power/) | Lock, sleep (S3), shut down, log off. |
 | [`powerplan`](powerplan/) | Switch the Windows power plan (`high`, `balanced`, `saver`) and report the active one. |
-| [`gw2`](gw2/) | Starts the Guild Wars 2 launcher and clicks "Anmelden" ("Log in") and "Spielen" ("Play") by image recognition. It only operates the launcher, nothing inside the game. |
+| [`gw2`](gw2/) | Starts the Guild Wars 2 launcher and clicks "Anmelden" ("Log in") and "Spielen" ("Play") by image recognition; the launcher has to be set to German for that. It only operates the launcher, nothing inside the game. |
 
 Not affiliated with Guild Wars 2 or ArenaNet.
 
@@ -71,14 +71,14 @@ If you decide to trust it, add an exception **only for the two files** `Polterge
 - The connection is plain **HTTP inside your home network**, not encrypted. Someone who can read that traffic sees the token (but never the PIN or the secret for unlocking).
 - The PIN is encrypted with Windows DPAPI, readable only by SYSTEM and administrators, and **never goes over the network**. Only one PIN attempt per trigger, no retries (a wrong PIN counts for Windows Hello).
 - The host runs as SYSTEM from `C:\Program Files\Poltergeist`, which only administrators can change.
-- Kill switch: set `plugins.unlock.enabled` to `false` in `C:\ProgramData\Poltergeist\config.json`, or use "Poltergeist beenden" ("Quit Poltergeist") in the tray.
+- Kill switch: set `plugins.unlock.enabled` to `false` in `C:\ProgramData\Poltergeist\config.json`, or use "Quit Poltergeist" in the tray.
 
 </details>
 
 <details>
 <summary>Write your own add-on</summary>
 
-An add-on is a folder with an `addon.json` and an exe (any language), shipped as a zip. The exe is called with the action name, answers with `<HTTP code> <JSON>` on its first stdout line, and gets its settings as environment variables. The full format is in [core/README.md](core/README.md#add-ons-schreiben) (German).
+An add-on is a folder with an `addon.json` and an exe (any language), shipped as a zip. The exe is called with the action name, answers with `<HTTP code> <JSON>` on its first stdout line, and gets its settings as environment variables. The full format is in [core/README.md](core/README.md#add-ons-schreiben) (German). Labels shown in the English interface come from optional `_en` fields (`title_en`, `setup_en`, `setup_again_en`, `label_en`); without them the German text is shown.
 
 </details>
 

@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.6.0 – in Arbeit
+
+- Die ganze sichtbare Oberfläche gibt es auf Deutsch und Englisch, nach der Windows-Anzeigesprache des Benutzers (`GetUserDefaultUILanguage`, einmal beim Start): Deutsch in jeder Region → Deutsch, alles andere → Englisch. Keine Sprachauswahl. Umfang: Tray-Menü und Meldungen, Setup- und Einstellungsfenster, Beenden-/Deinstallieren-Dialoge, Dateiauswahl, Fehlermeldungen, PIN-Fenster von `unlock`. Die deutschen Texte sind unverändert, nur der Platz für den Hinweis im Setup bei fehlender `config.json` ist größer (der letzte Satz war abgeschnitten). Logs, Kommentare und HTTP-Antworten bleiben wie sie sind. Keine Ressourcendateien: eine Hilfsfunktion `T(deutsch, englisch)` an der Stelle.
+- Manifest: optionale englische Entsprechungen `setup_en`, `setup_again_en` und `label_en` (je Einstellung) sowie `title_en` für die Beschriftungen im Tray und Einstellungsfenster; fehlen sie (Add-ons von vor 0.6), gilt der deutsche Text. `unlock`, `power` und `gw2` haben sie. Das Tray-Menü zeigt z. B. "Unlock: Set PIN…" / "Unlock: Change PIN…".
+- Nur mit `--data` (Tests): `POLTERGEIST_LANG=de|en` erzwingt die Sprache, `POLTERGEIST_PROGRAMFILES` setzt den Programmordner des Installationsfensters, und `--data ORDNER` allein öffnet das Installationsfenster. Beim PIN-Fenster gilt `POLTERGEIST_LANG` nur, wenn `SET_PIN_FILE` nicht im echten Datenordner (`ProgramData\Poltergeist`) liegt.
+- `gw2` klickt weiter auf die deutschen Knöpfe "Anmelden" und "Spielen": Der Launcher muss auf Deutsch stehen (jetzt in `gw2/README.md`).
+- Version 0.6.0. Neue Tests: Beschriftungen auf Englisch (Menü, Meldungen, Einstellungen, Setup, PIN-Fenster), Add-ons ohne `_en` und je Sprache eine Prüfung, dass kein Text breiter oder höher ist als sein Feld; die vorhandenen Tests sind auf Deutsch festgenagelt.
+- HA-Integration: siehe `ha/CHANGELOG.md`.
+
 ## 0.5.1 – in Arbeit
 
 - `power`: `POST /power/shutdown` meldet keinen Fehler mehr, wenn Windows schon herunterfährt oder das Herunterfahren geplant ist (Windows-Fehler 1115 und 1190), sondern `202`. Vorher zeigte Home Assistant bei jedem weiteren Druck "Der PC konnte die Aktion nicht ausführen".

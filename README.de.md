@@ -16,7 +16,7 @@
 </div>
 
 > [!NOTE]
-> Das Programm (Tray-Menü, Setup) ist bisher **nur auf Deutsch**. Englisch ist für 0.6 geplant. Getestet auf Windows 11.
+> Das Programm (Tray-Menü, Setup, Einstellungen) gibt es auf **Deutsch und Englisch**, je nach Windows-Anzeigesprache des angemeldeten Benutzers (Deutsch → Deutsch, sonst Englisch). Getestet auf Windows 11.
 
 ## Merkmale
 
