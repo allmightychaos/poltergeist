@@ -1,4 +1,4 @@
-"""Tests des gw2-Plugins: Template-Matching auf Bilddateien und Plugin-Form. Läuft ohne Spiel.
+"""Tests des gw2-Add-ons: Template-Matching auf Bilddateien und Add-on-Form. Läuft ohne Spiel.
 Aufruf (im Ordner gw2/):  py -m unittest discover -s tests"""
 import unittest
 from pathlib import Path
@@ -197,11 +197,11 @@ class Fokus(unittest.TestCase):
         u.keybd_event.assert_not_called()
 
 
-class PluginForm(unittest.TestCase):
+class AddonForm(unittest.TestCase):
     def test_start_laeuft_als_kindprozess(self):
-        act = g.PLUGIN["actions"]["start"]
+        act = g.ADDON["actions"]["start"]
         self.assertEqual((act["context"], act["child"]), ("user", "start"))
-        self.assertIn("start", g.PLUGIN["children"])
+        self.assertIn("start", g.ADDON["children"])
 
     def test_standard_ist_an_und_bilder_vorhanden(self):
         self.assertIs(g.DEFAULTS["enabled"], True)

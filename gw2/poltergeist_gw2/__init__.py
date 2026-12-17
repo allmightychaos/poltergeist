@@ -1,10 +1,9 @@
 """
-gw2-Plugin für Poltergeist: startet Gw2-64.exe und klickt im Launcher per Bilderkennung "Anmelden" und "Spielen".
+gw2-Add-on für Poltergeist: startet Gw2-64.exe und klickt im Launcher per Bilderkennung "Anmelden" und "Spielen".
 
 Die Aktion `start` läuft als Kindprozess in der Sitzung des angemeldeten Benutzers (nur dort gibt es Bildschirm und
 Maus; der PC muss entsperrt sein). Es wird nur der Launcher bedient, im Spiel selbst wird nichts automatisiert.
 OpenCV/Pillow werden erst im Kindprozess geladen, damit der Host-Prozess klein bleibt.
-Logik aus einem früheren Tray-Programm übernommen, dort 6/6 Durchläufe geprüft.
 """
 import ctypes
 import subprocess
@@ -14,7 +13,7 @@ from pathlib import Path
 DEFAULTS = {
     "enabled": True,
     "gw2_exe": r"C:\Program Files\Guild Wars 2\Gw2-64.exe",
-    "images_dir": r"C:\ProgramData\poltergeist\gw2\images",   # anmelden-gw2.jpg, spielen-gw2.jpg
+    "images_dir": "images",   # anmelden-gw2.jpg, spielen-gw2.jpg
     "threshold": 0.80,        # Match-Schwelle (0..1); echter Treffer ~1.00, ohne Launcher <= 0.66
     "login_timeout": 120,     # Sekunden, bis "Anmelden" oder "Spielen" erscheint (Updates!)
     "play_timeout": 180,      # Sekunden, bis "Spielen" nach dem Login erscheint
@@ -396,7 +395,7 @@ def status(ctx):
     return {"running": gw2_running()}
 
 
-PLUGIN = {
+ADDON = {
     "name": "gw2",
     "defaults": DEFAULTS,
     "actions": {"start": {"auth": "token", "context": "user", "child": "start"},

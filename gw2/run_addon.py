@@ -7,7 +7,7 @@ import os
 import sys
 import time
 
-from poltergeist_gw2 import DEFAULTS, PLUGIN
+from poltergeist_gw2 import DEFAULTS, ADDON
 
 
 def settings(env):
@@ -31,11 +31,11 @@ class Ctx:
 
 def main():
     entry = sys.argv[1] if len(sys.argv) == 2 else ""
-    if entry not in PLUGIN["children"]:
+    if entry not in ADDON["children"]:
         return 2
     ctx = Ctx(entry, os.environ)
     try:
-        return 0 if PLUGIN["children"][entry](ctx) else 1
+        return 0 if ADDON["children"][entry](ctx) else 1
     except Exception as e:  # noqa: BLE001
         ctx.log(f"FEHLER: {e!r}")
         return 2

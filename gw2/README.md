@@ -3,13 +3,13 @@
 Add-on `gw2` für [Poltergeist](../README.md): `POST /gw2/start` startet `Gw2-64.exe`, klickt im Launcher per
 Bilderkennung (OpenCV Template Matching) "Anmelden" und "Spielen". Bedient wird nur der **Launcher**, im Spiel selbst wird nichts automatisiert.
 **Der Launcher muss auf Deutsch eingestellt sein:** Die Vorlagen in `images/` zeigen die deutschen Knöpfe "Anmelden" und "Spielen". Auch mit englischer Poltergeist-Oberfläche ändert sich daran nichts.
-Der PC muss angemeldet und entsperrt sein (dafür gibt es `unlock`). Auf dem Entwicklungs-PC bestätigt (Start über den HA-Button).
+Der PC muss angemeldet und entsperrt sein (dafür gibt es `unlock`).
 
 | Datei | Zweck |
 |---|---|
 | `addon.json` | Manifest: Aktionen `start` und `diag` (beide `run_as: user`; `diag` ist `hidden` und fehlt als Button in Home Assistant), Titel/Symbole für `/info`, Anzeige `running`, Status `running` (`Gw2-64.exe` läuft), Einstellungen |
 | `run_addon.py` | Einstieg von `gw2.exe` (`start`, `diag`, `check`); Einstellungen kommen als `SET_<NAME>`, Log nach `SET_LOG_FILE` |
-| `poltergeist_gw2/` | Erkennungs- und Klicklogik (Python-Paket, vom Add-on weiter genutzt) |
+| `poltergeist_gw2/` | Erkennungs- und Klicklogik (Python-Paket) |
 | `build-addon.ps1` | baut mit PyInstaller `gw2.exe` samt Bildern aus `images\` und packt `gw2.zip` (Python mit PyInstaller nötig) |
 | `images/` | Vorlagen der Buttons "Anmelden" und "Spielen" |
 
