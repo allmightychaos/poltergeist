@@ -4,8 +4,8 @@
   "exe": "power.exe",
   "defaults": {"enabled": true, "force": false, "sleep_delay": 2},
   "settings": [
-    {"key": "force", "label": "Beim Herunterfahren und Abmelden offene Programme hart beenden"},
-    {"key": "sleep_delay", "label": "Wartezeit vor dem Energiesparmodus (Sekunden)", "min": 0, "max": 60}
+    {"key": "force", "label": "Beim Herunterfahren und Abmelden offene Programme hart beenden", "label_en": "Force open programs to close on shut down and sign out"},
+    {"key": "sleep_delay", "label": "Wartezeit vor dem Energiesparmodus (Sekunden)", "label_en": "Delay before sleep (seconds)", "min": 0, "max": 60}
   ],
   "actions": {
     "shutdown": {"title": "Herunterfahren", "title_en": "Shut down", "icon": "mdi:power"},
