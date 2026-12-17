@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.5.1 – in Arbeit
+
+- `power`: `POST /power/shutdown` meldet keinen Fehler mehr, wenn Windows schon herunterfährt oder das Herunterfahren geplant ist (Windows-Fehler 1115 und 1190), sondern `202`. Vorher zeigte Home Assistant bei jedem weiteren Druck "Der PC konnte die Aktion nicht ausführen".
+- Version 0.5.1.
+
 ## 0.5.0 – 2026-12-14
 
 Enthält auch die noch nicht ausgelieferten Punkte von 0.4.1 (unten).

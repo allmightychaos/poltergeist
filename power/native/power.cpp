@@ -28,8 +28,12 @@ static void enable_shutdown_privilege() {
 static int shutdown() {
     enable_shutdown_privilege();
     if (!InitiateSystemShutdownExW(nullptr, nullptr, 0, setting(L"SET_FORCE"), FALSE, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED)) {
-        printf("500 {\"error\": \"shutdown_failed\", \"code\": %lu}\n", GetLastError());
-        return 1;
+        DWORD err = GetLastError();
+        // Faehrt schon herunter (z. B. zweimal gedrueckt): das Ziel ist erreicht, kein Fehler
+        if (err != ERROR_SHUTDOWN_IN_PROGRESS && err != ERROR_SHUTDOWN_IS_SCHEDULED) {
+            printf("500 {\"error\": \"shutdown_failed\", \"code\": %lu}\n", err);
+            return 1;
+        }
     }
     puts("202 {\"status\": \"started\"}");
     return 0;

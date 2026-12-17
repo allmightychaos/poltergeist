@@ -5,7 +5,7 @@ ist noch keine der drei Aktionen auf dem PC getestet.
 
 | Endpunkt (Header `X-Token`) | Wirkung |
 |---|---|
-| `POST /power/shutdown` | fährt herunter; `500` mit Windows-Code, wenn Windows ablehnt |
+| `POST /power/shutdown` | fährt herunter; `500` mit Windows-Code, wenn Windows ablehnt. Läuft das Herunterfahren schon (oder ist es geplant), kommt `202` |
 | `POST /power/sleep` | Energiesparmodus (S3), ca. 2 s nach der Antwort; danach per WoL weckbar |
 | `POST /power/logoff` | meldet den angemeldeten Benutzer ab (antwortet sofort, Ergebnis steht in `logs\child.log`) |
 | `POST /power/lock` | sperrt den Bildschirm in der Sitzung des Benutzers (antwortet sofort; mit der echten `power.exe` noch nicht getestet) |
