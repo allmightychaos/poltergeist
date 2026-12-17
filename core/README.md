@@ -37,7 +37,7 @@ die exe mit `--open` auf: wie ein normaler Tray-Start, startet aber zusätzlich 
 Der Autostart bei der Anmeldung nutzt kein Argument, dort erscheint nie eine Abfrage. Ein zweiter Start bei laufendem Tray zeigt dort "Poltergeist läuft schon…".
 `poltergeist.log` wird ab 1 MB zu `poltergeist.log.alt`.
 
-Aktualisieren: neues Setup öffnen (ist dieselbe Version schon installiert und läuft, bietet es "Schließen" oder "Neu installieren"). Die exe wird erst als
+Aktualisieren: ab 0.7 meldet Poltergeist neue Versionen selbst (Abschnitt "Updates"), installiert wird auf Klick. Oder von Hand: neues Setup öffnen (ist dieselbe Version schon installiert und läuft, bietet es "Schließen" oder "Neu installieren"). Die exe wird erst als
 `Poltergeist.exe.neu` kopiert und dann atomar ersetzt; schlägt das fehl, bleibt die alte heil. Es merkt sich die HA-Adresse aus der Config und fragt nur danach, wenn sie fehlt. Ist die Config beschädigt, bricht
 das Setup vor jeder Änderung ab; ein späterer Fehler startet den bisherigen Host wieder. Fehlt `config.json` beim Aktualisieren, gilt die zuerst gelesene
 Fassung (kein neuer Token). Fehlt sie bei laufendem Host, stellt der Host sie aus seiner letzten gültigen Fassung wieder her (gleicher Token und Geheimnis).
@@ -56,10 +56,11 @@ Alle Aufrufe brauchen den Header `X-Token`. Die Strecke HA → PC ist unverschl�
 
 | Endpunkt | Antwort |
 |---|---|
-| `GET /status` | `{"plugins": {"unlock": {"enabled", "locked"}, …}, "busy": [], "info": "…", "push": "…"}`; `info`: 16 Hex-Zeichen, Prüfsumme der Add-on-Beschreibung (wie in `/info`, ohne `enabled` und MACs) und der Version. Ändert sie sich, holt Home Assistant `/info` neu. `push`: siehe unten (seit 0.5). |
-| `GET /info` | Beschreibung für Home Assistant (startet keinen Add-on-Prozess): `{"id", "name", "version", "mac": [..], "addons": [{"name", "title", "title_en", "enabled", "actions": [{"name", "title", "title_en", "icon", "auth"}], "sensors": [{"key", "title", "title_en", "icon"}], "selects": [{"title", "title_en", "icon", "action", "arg", "options", "value"}]}]}`. `id`: die ersten 32 Hex-Zeichen von sha256("poltergeist" + MachineGuid) (`HKLM\SOFTWARE\Microsoft\Cryptography`; ist sie nicht lesbar, der Computername). Sie steht nicht in `config.json` und bleibt bei Neuinstallation und neuem Token gleich. `name`: Computername. `mac`: aktive Ethernet-/WLAN-Karten mit IPv4-Gateway oder LAN-Adresse, klein mit Doppelpunkten; virtuelle (VPN, Hyper-V, VMware …) werden am Namen aussortiert. `title_en`, `icon`, `auth` (nur `challenge`), `sensors` und `selects` stehen nur, wenn vorhanden. Ein Manifest, in dem keine Aktion einen `title` hat, ist von vor 0.4: `/info` listet das Add-on mit leeren `actions` (nach dem Aktualisieren des Add-ons ändert sich die Prüfsumme, Home Assistant holt es neu). |
+| `GET /status` | `{"plugins": {"unlock": {"enabled", "locked"}, …}, "busy": [], "info": "…", "push": "…"}`; `info`: 16 Hex-Zeichen, Prüfsumme der Add-on-Beschreibung (wie in `/info`, ohne `enabled` und MACs) und der Version. Ändert sie sich, holt Home Assistant `/info` neu. `push`: siehe unten (seit 0.5). `update`: siehe "Updates" (seit 0.7). |
+| `GET /info` | Beschreibung für Home Assistant (startet keinen Add-on-Prozess): `{"id", "name", "version", "mac": [..], "addons": [{"name", "title", "title_en", "enabled", "actions": [{"name", "title", "title_en", "icon", "auth"}], "sensors": [{"key", "title", "title_en", "icon"}], "selects": [{"title", "title_en", "icon", "action", "arg", "options", "value"}]}]}`. `id`: die ersten 32 Hex-Zeichen von sha256("poltergeist" + MachineGuid) (`HKLM\SOFTWARE\Microsoft\Cryptography`; ist sie nicht lesbar, der Computername). Sie steht nicht in `config.json` und bleibt bei Neuinstallation und neuem Token gleich. `name`: Computername. `update`: dasselbe Objekt wie in `/status`. `mac`: aktive Ethernet-/WLAN-Karten mit IPv4-Gateway oder LAN-Adresse, klein mit Doppelpunkten; virtuelle (VPN, Hyper-V, VMware …) werden am Namen aussortiert. `title_en`, `icon`, `auth` (nur `challenge`), `sensors` und `selects` stehen nur, wenn vorhanden. Ein Manifest, in dem keine Aktion einen `title` hat, ist von vor 0.4: `/info` listet das Add-on mit leeren `actions` (nach dem Aktualisieren des Add-ons ändert sich die Prüfsumme, Home Assistant holt es neu). |
 | `POST /subscribe` | Body `{"webhook_id": "<64 Hex, a-f>", "port": 1..65535}` (Unbekanntes wird ignoriert) → `200 {"status": "subscribed"}`, bei ungültigen Feldern `400 {"error": "bad_request"}`. Siehe "Meldungen an Home Assistant". |
 | `GET /challenge` | `{"nonce": ".."}`, gilt einmal und 30 s; eine neue ersetzt die alte |
+| `POST /update/install` | Installiert das geprüfte Update (seit 0.7, siehe "Updates"): `202 {"status": "started"}` sofort, `404 no_update`, `409 busy` (eine Aktion oder ein Update läuft), `429 rate_limited`. Ein Add-on mit dem Namen `update` ist dadurch nicht über diesen Pfad erreichbar. |
 | `POST /<add-on>/<aktion>` | Antwort des Add-ons; in der Benutzersitzung `202 started` / `200 busy`; sonst `403`, `404`, `429` |
 
 Fehler: falscher Token `403 {"error": "forbidden"}`; Add-on aus `403 {"error": "disabled"}`; falsche, fehlende oder abgelaufene Challenge-Antwort bei gültigem Token
@@ -79,6 +80,26 @@ Der PC meldet Änderungen selbst, damit Home Assistant nicht nur abfragen muss (
 - **Leerlauf:** kein Timer, kein Polling; ein Timer läuft nur während einer Wiederholung oder des Nachmeldens. Gemessen (Host allein mit `--data` auf einem verborgenen Desktop): 8,1 MB Working Set mit 0.4.1; 0.5.0 10,5 MB Working Set und 1,9 MB private Bytes ohne Abo, unverändert nach 5 Meldungen; 0 ms CPU in 10 s. Der Rest ist gemeinsam genutzter DLL-Speicher des Fensters (user32/IMM32/MSCTF/uxtheme) sowie powrprof und wtsapi32.
 
 `POST /unlock` (= `/unlock/unlock`) verlangt im Body `{"response": sha256(secret + nonce)}` als Hex, höchstens ein Aufruf pro 60 s.
+
+## Updates (seit 0.7)
+
+Poltergeist prüft die GitHub-Releases und meldet neue Versionen. **Installiert wird nur auf Klick**, nie von selbst. Konzept und Begründungen: `docs/AUTO-UPDATE.md`.
+
+- **Prüfen:** 10 min nach dem Start des Hosts, dann alle 24 h, und mit Tray → "Nach Updates suchen". Der Host startet dafür kurz `Poltergeist.exe --update-check`; nur dieser Hilfsprozess lädt WinHTTP, der Host bleibt so klein wie vorher. Quelle fest im Code: `releases/latest` von `allmightychaos/poltergeist`. Vorabversionen nur mit `"update_channel": "pre"` in `config.json`.
+- **Melden:** Tray-Benachrichtigung einmal je neuer Version und Menüpunkt "Update auf X installieren"; `update` in `/status` und `/info` (`installed`, `latest`, `available`, `notes_url`, `checked`, `error`, `state`, `result`); in Home Assistant die Update-Entität der Integration 0.7.
+- **Installieren:** Tray-Menü oder `POST /update/install` (HA). Tray und Host sprechen über zwei benannte Ereignisse (`Global\Poltergeist.UpdateCheck`, `...UpdateInstall`), die normale Benutzer nur setzen dürfen, ohne Windows-Abfrage; mehr als "prüfe" oder "installiere das schon geprüfte Update" kann damit niemand auslösen. Antworten stehen in `public\update.json` im Datenordner (der einzige Teil, den Benutzer lesen dürfen).
+- **Echtheit:** Jedes Release enthält `SHA256SUMS` und `SHA256SUMS.sig` (ECDSA P-256 über SHA-256 von `SHA256SUMS`). Der öffentliche Schlüssel steckt in der exe; ohne gültige Signatur, bei falscher Prüfsumme oder nicht höherer Version wird nichts installiert, nur ins Log geschrieben und im Tray gemeldet. Die Prüfung läuft nach dem Download und vor dem Entpacken bzw. Ersetzen; Downloads liegen in `ProgramData\Poltergeist\updates` (nur SYSTEM und Administratoren), exe höchstens 5 MB, Add-on-Zip höchstens 200 MB.
+- **Was:** `Poltergeist.exe` (Datei `Poltergeist-Setup.exe` des Releases) und jedes **installierte** Add-on, für das das Release `<name>.zip` enthält. Nicht installierte Add-ons kommen nie dazu. Einstellungen, Token, Geheimnis, PIN und Webhook bleiben unberührt.
+- **Austausch** (SYSTEM, ohne Fenster): erst alles laden und prüfen, dann Add-ons (je Ordner atomar), dann die exe (die laufende wird zu `Poltergeist.exe.alt`, die neue nimmt ihren Platz), Host über die Aufgabe neu starten. Das Tray startet sich bei geänderter exe selbst neu. **Zurückrollen:** meldet sich der neue Host nicht binnen 60 s, kommen alte exe und alte Add-ons zurück (Meldung im Log und im Tray). Nach Erfolg werden `.alt` und Downloads gelöscht.
+
+**Ein Release signieren** (nur der Herausgeber; der private Schlüssel liegt in `%USERPROFILE%\poltergeist-sicherung\update-key\` und nie im Repo):
+1. Alle Release-Dateien in einen Ordner legen: `Poltergeist-Setup.exe` und die Add-on-Zips (`unlock.zip`, `power.zip`, …; der Name ist `<Add-on>.zip`).
+2. `powershell -NoProfile -File intern\sign-release.ps1 -Dir <Ordner>` erzeugt `SHA256SUMS` und `SHA256SUMS.sig` und prüft die Signatur mit dem öffentlichen Schlüssel gegen.
+3. Alle Dateien einschließlich `SHA256SUMS` und `SHA256SUMS.sig` an das GitHub-Release hängen. Fehlt eine der beiden, meldet kein PC das Release als Update.
+Neues Schlüsselpaar (nur wenn der alte verloren ist; dann den öffentlichen Teil in `core/native/update.cpp` eintragen und einmal von Hand aktualisieren): `intern\new-update-key.ps1`.
+
+Nur mit `--data` (Tests) gelten die Einstellungen `update_url` (statt GitHub, auch http), `update_pubkey` (statt des einkompilierten Schlüssels), `update_check_delay`, `update_check_interval` und `update_ack_seconds`.
+Eine Testversion der exe baut `build-native.ps1 -TestVersion 0.7.1` (nur für die Tests, nie für ein Release).
 
 ## Add-ons schreiben
 
@@ -136,6 +157,7 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
 ```powershell
 py tests/unsichtbar.py -m unittest tests.test_native
 py tests/unsichtbar.py -m unittest tests.test_settings
+py tests/unsichtbar.py -m unittest tests.test_update
 ```
 
 Der Build braucht Visual Studio 2022 mit C++ und landet in `%USERPROFILE%\poltergeist-build\native`. Die Tests starten die echte exe auf Port 8798

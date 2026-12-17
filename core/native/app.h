@@ -50,6 +50,15 @@ std::string notify_push(const std::string& ip);   // für /status: erste 16 Hex 
 void notify_start();                              // Abo laden, Ereignisse von Windows abonnieren, "changed" melden (Host gestartet)
 std::string sha256(const std::string& s);         // host.cpp: Hex
 
+// update.cpp: Auto-Updates (Installation nur auf Klick)
+int run_update_check();                           // --update-check: Hilfsprozess, fragt die Releases ab (nur er lädt WinHTTP)
+int run_update_apply(const std::wstring& dir, DWORD host_pid);   // --update-apply ORDNER PID: Hilfsprozess als SYSTEM, tauscht aus, rollt zurück
+void update_start();                              // Host: Ereignisse und Zeitplan
+Json update_info();                               // {"installed","latest","available","notes_url",...} für /status und /info
+Reply update_install(const std::string& ip, bool via_event);   // POST /update/install: 202, 404 no_update, 409 busy, 429
+const char* version_marker();
+bool actions_running();                           // host.cpp: läuft gerade eine Aktion?
+
 // host.cpp, tray.cpp, setup.cpp, settings.cpp
 int run_host();
 bool read_config(const std::vector<Addon>& addons, Json& out, bool locked = false);   // config.json lesen, Standardwerte ergänzen (und speichern, wenn die Sperre frei ist; locked: Aufrufer hält sie); false = kaputt

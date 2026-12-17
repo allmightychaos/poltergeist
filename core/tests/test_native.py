@@ -24,6 +24,7 @@ os.environ["POLTERGEIST_LANG"] = "de"
 BUILD = Path(os.environ["USERPROFILE"]) / "poltergeist-build"
 EXE = BUILD / "native" / "Poltergeist.exe"
 PORT = 8798
+APP_VERSION = re.search(r'APP_VERSION "([^"]+)"', (Path(__file__).parents[1] / "native" / "version.h").read_text()).group(1)
 MANIFEST = {
     "exe": "fake.exe",
     "defaults": {"farbe": "rot", "enabled": True},
@@ -202,6 +203,7 @@ class Native(unittest.TestCase):
         code, s = self.req("GET", "/status?x=1")
         self.assertRegex(s.pop("info"), "^[0-9a-f]{16}$")
         self.assertEqual(s.pop("push"), "")   # ohne Anmeldung
+        self.assertEqual(s.pop("update")["installed"], APP_VERSION)
         self.assertEqual((code, s), (200, {"plugins": {"fake": {"enabled": True, "laeuft": True, "fehlt": False, "farbe": "blau"}}, "busy": []}))
         c = self.config()
         self.assertEqual((c["plugins"]["fake"], c["token"], c["eigenes"], c["port"]), ({"farbe": "rot", "enabled": True}, "tok", 0.5, PORT))
@@ -211,7 +213,7 @@ class Native(unittest.TestCase):
         c["plugins"]["fake"]["enabled"] = False
         self.config(c)
         code, s = self.req("GET", "/status")
-        del s["info"], s["push"]
+        del s["info"], s["push"], s["update"]
         self.assertEqual((code, s), (200, {"plugins": {"fake": {"enabled": False, "laeuft": True, "fehlt": False}}, "busy": []}))
         c["plugins"]["fake"]["enabled"] = True
         self.config(c)
@@ -477,7 +479,7 @@ class Native(unittest.TestCase):
         self.write_addon(self.addons / "alt", {**MANIFEST, "title": "Alt", "setup": "Einrichten\u2026"})   # von vor 0.6: kein _en
         self.tray_en()
         texts = self.menu_texts_of_tray()
-        self.assertEqual(texts, ["Poltergeist is running", "   Alt: Einrichten\u2026", "   fake", "   Lock: Set it\u2026", "", "Add add-on\u2026", "Open add-on folder", "",
+        self.assertEqual(texts, ["Poltergeist is running", "   Alt: Einrichten\u2026", "   fake", "   Lock: Set it\u2026", "", "Check for updates", "", "Add add-on\u2026", "Open add-on folder", "",
                                  "Copy connection code", "For YAML", "Settings\u2026", "", "Quit Poltergeist"])
         pin.write_bytes(b"x")
         self.assertIn("   Lock: Change it\u2026", self.menu_texts_of_tray())
@@ -612,9 +614,9 @@ class Native(unittest.TestCase):
         self.assertEqual(self.req("GET", "/info", token=None)[0], 403)
         self.assertEqual(self.req("GET", "/info", token="falsch"), (403, {"error": "forbidden"}))
         i = self.info()
-        self.assertEqual(list(i), ["id", "name", "version", "mac", "addons"])
+        self.assertEqual(list(i), ["id", "name", "version", "mac", "addons", "update"])
         self.assertTrue(re.fullmatch("[0-9a-f]{32}", i["id"]), i["id"])
-        self.assertEqual((i["name"], i["version"]), (os.environ["COMPUTERNAME"], "0.6.1"))
+        self.assertEqual((i["name"], i["version"]), (os.environ["COMPUTERNAME"], APP_VERSION))
         self.assertTrue(all(re.fullmatch("([0-9a-f]{2}:){5}[0-9a-f]{2}", m) for m in i["mac"]), i["mac"])
         self.assertEqual(i["id"], machine_id())
         self.assertNotIn("id", self.config())   # die Kennung kommt nicht aus der Config

@@ -5,6 +5,7 @@
 //                             Beschreibung für Home Assistant, startet keinen Add-on-Prozess. id: Hash der MachineGuid, nicht in der Config
 //   POST /subscribe          {"webhook_id": "<64 Hex>", "port": 8123} -> {"status": "subscribed"}; Ziel ist die IP der Anfrage (notify.cpp)
 //   GET  /challenge           {"nonce": ".."}  einmalig, nonce_ttl Sekunden gültig, eine neue ersetzt die alte
+//   POST /update/install     startet die Installation des geprüften Updates: 202 started, 404 no_update, 409 busy, 429 (update.cpp)
 //   POST /<add-on>/<aktion>   Antwort des Add-ons; bei run_as "user" sofort 202 started / 200 busy
 // Challenge-Antwort im Body: {"response": sha256(secret + nonce) als Hex}
 #include "app.h"
@@ -13,6 +14,7 @@
 #include <http.h>
 #include <iphlpapi.h>
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -27,6 +29,8 @@ static std::string g_nonce;
 static ULONGLONG g_nonce_until = 0;
 static std::map<std::string, ULONGLONG> g_last;   // "add-on/aktion" -> letzter Versuch
 static std::set<std::string> g_busy;              // laufende Benutzer-Aktionen
+static std::atomic<int> g_active;                 // laufende Aktionen als SYSTEM
+bool actions_running() { Guard l(g_lock); return g_active > 0 || !g_busy.empty(); }
 
 static std::string hex(const unsigned char* p, size_t n) {
     std::string o;
@@ -249,6 +253,7 @@ static Reply status(const std::vector<Addon>& addons, const std::string& ip) {
     r.body["busy"] = busy;
     r.body["info"] = info_hash(addons);
     r.body["push"] = notify_push(ip);   // nur für die Adresse, die angemeldet hat
+    r.body["update"] = update_info();
     return r;
 }
 
@@ -300,6 +305,7 @@ static Reply info(const std::vector<Addon>& addons) {
     r.body["version"] = APP_VERSION;
     r.body["mac"] = macs();
     r.body["addons"] = list;
+    r.body["update"] = update_info();
     return r;
 }
 
@@ -337,7 +343,12 @@ static Reply action(const Addon& a, const std::string& name, const Json& body, c
         vars = make_vars(a, &body);
     }
     log(ip + " " + key);
-    if (!user) return run_system(a, name, vars, 10000);
+    if (!user) {
+        g_active++;
+        Reply r = run_system(a, name, vars, 10000);
+        g_active--;
+        return r;
+    }
     std::thread([a, name, key, vars] {
         int code = run_user(a, name, vars);
         log(key + ": beendet, Exit-Code " + std::to_string(code));
@@ -388,6 +399,7 @@ static Reply handle(HANDLE q, const Request& rq) {   // der Token ist hier schon
         return r;
     }
     if (rq.verb == HttpVerbPOST && rq.path == "/subscribe") return notify_subscribe(rq.ip, read_body(q, rq.id));   // kein Add-on heißt so: Aktionen haben immer einen zweiten Pfadteil
+    if (rq.verb == HttpVerbPOST && rq.path == "/update/install") return update_install(rq.ip, false);   // wie /subscribe: ein Add-on "update" ist so nicht erreichbar
     auto addons = scan_addons();
     {
         Guard l(g_lock);
@@ -552,8 +564,10 @@ int run_host() {
     std::string names;
     for (auto& a : addons) names += (names.empty() ? "" : ", ") + a.name;
     log("Start. Port " + port + ", Add-ons: " + (names.empty() ? "keine" : names));
+    log("Version " + std::string(version_marker()));
     std::thread(watch_addons).detach();
     notify_start();
+    update_start();
     serve(q);
     return 0;
 }

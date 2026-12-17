@@ -4,11 +4,12 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <algorithm>
+#include <ctime>
 #include <map>
 #include <set>
 #include <thread>
 
-enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, WM_RUNNING, WM_STOP_DONE, WM_COPY_DONE, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_CODE, ID_TOKEN, ID_SECRET, ID_SETTINGS, ID_EXIT, ID_START, ID_SETUP = 100 };
+enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, WM_RUNNING, WM_STOP_DONE, WM_COPY_DONE, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_CODE, ID_TOKEN, ID_SECRET, ID_SETTINGS, ID_EXIT, ID_START, ID_UPD_INSTALL, ID_UPD_CHECK, ID_SETUP = 100 };
 static UINT g_taskbar_created;
 static NOTIFYICONDATAW g_icon = { sizeof g_icon };
 
@@ -109,6 +110,131 @@ static std::wstring setup_label(const Json& manifest) {
     return mtext(manifest, "setup");
 }
 
+// ---------------------------------------------------------------- Updates: Anzeige und Anfragen an den Host
+// Das Tray darf den Datenordner nicht lesen, nur public\update.json (schreibt der Host). Anfragen gehen über benannte Ereignisse
+// (Rechte: angemeldete Benutzer dürfen sie nur setzen); der Host prüft alles selbst und installiert nur das geprüfte Update.
+struct Upd { bool avail = false; std::string installed, latest, state, error, rver, rstate, rmsg; long long checked = 0, rtime = 0; bool has_result = false; };
+static Upd g_upd;
+static bool g_upd_ok = false;
+static std::string g_notified;          // Version, für die schon eine Meldung kam
+static long long g_manual = 0, g_seen_result = 0;   // Zeit der Anfrage "Nach Updates suchen" / Zeit des letzten gezeigten Ergebnisses
+static HANDLE g_uwatch = INVALID_HANDLE_VALUE;
+static std::wstring g_exe;              // der Pfad, aus dem wir gestartet wurden (nach einem Update steht dort die neue exe)
+static WIN32_FILE_ATTRIBUTE_DATA g_exe_attr;
+static const wchar_t NOTIFIED_KEY[] = L"Software\\Poltergeist";
+
+static std::string notified_load() {
+    if (data_dir_custom()) return "";   // Entwicklung und Tests: nichts in die Registry
+    char v[64] = "";
+    DWORD n = sizeof v - 1, type;
+    if (RegGetValueA(HKEY_CURRENT_USER, "Software\\Poltergeist", "UpdateNotified", RRF_RT_REG_SZ, &type, v, &n)) return "";
+    return v;
+}
+static void notified_save(const std::string& v) {
+    if (data_dir_custom()) return;
+    RegSetKeyValueA(HKEY_CURRENT_USER, "Software\\Poltergeist", "UpdateNotified", REG_SZ, v.c_str(), (DWORD)v.size() + 1);
+}
+
+static bool read_update() {
+    std::string text;
+    Json j;
+    if (!read_file(data_dir() + L"\\public\\update.json", text) || !Json::parse(text, j) || j.type != Json::Obj) return g_upd_ok = false;
+    Upd u;
+    u.avail = j.flag("available", false);
+    u.installed = j.str("installed");
+    u.latest = j.str("latest");
+    u.state = j.str("state");
+    u.error = j.str("error");
+    u.checked = j.num("checked", 0);
+    if (auto r = j.find("result"); r && r->type == Json::Obj) {
+        u.has_result = true;
+        u.rver = r->str("version");
+        u.rstate = r->str("state");
+        u.rmsg = r->str("message");
+        u.rtime = r->num("time", 0);
+    }
+    g_upd = u;
+    return g_upd_ok = true;
+}
+
+static std::wstring reason(const std::string& m) {
+    if (m == "signature") return T(L"Signatur ungültig", L"invalid signature");
+    if (m == "hash") return T(L"Prüfsumme falsch", L"checksum mismatch");
+    if (m == "download" || m == "size" || m == "network") return T(L"Download fehlgeschlagen", L"download failed");
+    if (m == "busy") return T(L"es läuft gerade eine Aktion oder ein Update", L"an action or an update is running");
+    if (m == "no_update") return T(L"kein Update bekannt", L"no update known");
+    if (m == "rate_limited") return T(L"zu schnell hintereinander", L"too many attempts in a row");
+    if (m == "version") return T(L"Version nicht höher", L"version not higher");
+    return widen(m);
+}
+
+// Anfrage an den Host (Ereignis setzen). false: Host läuft nicht oder die Rechte fehlen.
+static bool signal_host(const wchar_t* base) {
+    std::wstring name = std::wstring(L"Global\\Poltergeist.") + base + (data_dir_custom() ? L"." + std::to_wstring(data_tag()) : L"");
+    HANDLE h = OpenEventW(EVENT_MODIFY_STATE, FALSE, name.c_str());
+    if (!h) return false;
+    bool ok = SetEvent(h) != 0;
+    CloseHandle(h);
+    return ok;
+}
+
+static void check_update(bool first) {
+    if (!read_update()) return;
+    long long now = (long long)time(nullptr);
+    std::wstring latest = widen(g_upd.latest);
+    bool manual = g_manual && g_upd.checked >= g_manual;
+    if (g_upd.avail && (manual || g_upd.latest != g_notified)) {
+        g_notified = g_upd.latest;
+        notified_save(g_notified);
+        notify(T(L"Update verfügbar", L"Update available"), T((L"Poltergeist " + latest + L" ist verfügbar. Installieren: Tray-Menü, Update installieren.").c_str(),
+                                                              (L"Poltergeist " + latest + L" is available. Install it from the tray menu.").c_str()), NIIF_INFO);
+    } else if (manual) {
+        if (g_upd.error.empty() || g_upd.error == "assets" ) notify(APP_NAME, T((L"Kein Update. Poltergeist " + widen(g_upd.installed) + L" ist aktuell.").c_str(),
+                                                                              (L"No update. Poltergeist " + widen(g_upd.installed) + L" is up to date.").c_str()), NIIF_INFO);
+        else notify(APP_NAME, T(L"Die Suche nach Updates ist fehlgeschlagen.", L"Checking for updates failed."), NIIF_WARNING);
+    }
+    if (manual) g_manual = 0;
+    if (g_upd.has_result && g_upd.rtime != g_seen_result && (!first || now - g_upd.rtime < 600)) {
+        std::wstring v = widen(g_upd.rver);
+        if (g_upd.rstate == "ok") notify(APP_NAME, T((L"Poltergeist wurde auf " + v + L" aktualisiert.").c_str(), (L"Poltergeist was updated to " + v + L".").c_str()), NIIF_INFO);
+        else if (g_upd.rstate == "rolled_back") notify(APP_NAME, T(L"Update zurückgenommen: Die neue Version startete nicht, die alte läuft wieder.",
+                                                                 L"Update rolled back: the new version did not start, the old one is running again."), NIIF_ERROR);
+        else notify(APP_NAME, T((L"Update fehlgeschlagen (" + reason(g_upd.rmsg) + L"). Die installierte Version bleibt.").c_str(),
+                               (L"Update failed (" + reason(g_upd.rmsg) + L"). The installed version stays.").c_str()), NIIF_ERROR);
+    }
+    if (g_upd.has_result) g_seen_result = g_upd.rtime;
+}
+
+static void open_uwatch() {
+    if (g_uwatch != INVALID_HANDLE_VALUE) return;
+    g_uwatch = FindFirstChangeNotificationW((data_dir() + L"\\public").c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE);
+    if (g_uwatch != INVALID_HANDLE_VALUE) check_update(true);
+}
+static void CALLBACK retry_uwatch(HWND w, UINT, UINT_PTR id, DWORD) {   // der Host legt den Ordner erst beim Start an
+    static int tries = 0;
+    open_uwatch();
+    if (g_uwatch != INVALID_HANDLE_VALUE || ++tries >= 20) KillTimer(w, id);
+}
+static void CALLBACK upd_settled(HWND w, UINT, UINT_PTR id, DWORD) { KillTimer(w, id); check_update(false); }
+
+// Hat sich die exe ersetzt (Update), startet sich das Tray mit derselben Befehlszeile neu
+static void CALLBACK exe_changed(HWND w, UINT, UINT_PTR id, DWORD) {
+    KillTimer(w, id);
+    WIN32_FILE_ATTRIBUTE_DATA now = {};
+    if (!GetFileAttributesExW(g_exe.c_str(), GetFileExInfoStandard, &now)) return;
+    if (now.nFileSizeLow == g_exe_attr.nFileSizeLow && !CompareFileTime(&now.ftLastWriteTime, &g_exe_attr.ftLastWriteTime)) return;
+    log("Programm hat sich geändert, das Tray startet neu");
+    SetEnvironmentVariableW(L"POLTERGEIST_RESTARTED", L"1");
+    std::wstring cmd = GetCommandLineW();
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi = {};
+    if (CreateProcessW(g_exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        DestroyWindow(w);   // entfernt das Symbol; das neue Tray wartet auf unseren Mutex
+    }
+}
+
 static void show_menu(HWND w) {
     HMENU m = CreatePopupMenu();
     bool running = host_running();
@@ -120,6 +246,10 @@ static void show_menu(HWND w) {
         if (setup.empty()) AppendMenuW(m, MF_GRAYED, ID_STATE, text.c_str());
         else AppendMenuW(m, 0, ID_SETUP + i, (text + L": " + setup).c_str());
     }
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    if (running && g_upd_ok && g_upd.state == "installing") AppendMenuW(m, MF_GRAYED, ID_STATE, T(L"Update wird installiert…", L"Installing update…"));
+    else if (running && g_upd_ok && g_upd.avail) AppendMenuW(m, 0, ID_UPD_INSTALL, T((L"Update auf " + widen(g_upd.latest) + L" installieren").c_str(), (L"Install update to " + widen(g_upd.latest)).c_str()));
+    AppendMenuW(m, running ? 0 : MF_GRAYED, ID_UPD_CHECK, T(L"Nach Updates suchen", L"Check for updates"));
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, 0, ID_ADD, T(L"Add-on hinzufügen…", L"Add add-on…"));
     AppendMenuW(m, 0, ID_FOLDER, T(L"Add-on-Ordner öffnen", L"Open add-on folder"));
@@ -148,6 +278,14 @@ static void show_menu(HWND w) {
         if (MessageBoxW(w, T(APP_NAME L" beenden?\n\nHome Assistant erreicht diesen PC dann nicht mehr, bis du den PC neu startest oder " APP_NAME L" im Startmenü öffnest.",
                              L"Quit " APP_NAME L"?\n\nHome Assistant will no longer be able to reach this PC until you restart the PC or open " APP_NAME L" from the Start menu."),
                         APP_NAME, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) start_stop(w);
+        break;
+    case ID_UPD_INSTALL:
+        if (signal_host(L"UpdateInstall")) notify(APP_NAME, T(L"Das Update wird installiert. Das dauert etwa eine Minute.", L"Installing the update. This takes about a minute."), NIIF_INFO);
+        else notify(APP_NAME, T(L"Das Update konnte nicht angefordert werden.", L"Couldn\u2019t request the update."), NIIF_ERROR);
+        break;
+    case ID_UPD_CHECK:
+        g_manual = (long long)time(nullptr);
+        if (!signal_host(L"UpdateCheck")) { g_manual = 0; notify(APP_NAME, T(L"Die Suche nach Updates konnte nicht gestartet werden.", L"Couldn\u2019t start checking for updates."), NIIF_ERROR); }
         break;
     case ID_START: elevated(w, exe_path().c_str(), L"--start"); break;
     default: if (id >= ID_SETUP) start_setup(w, addons[id - ID_SETUP]);
@@ -257,8 +395,18 @@ static void open_starts_host(bool dev) {
 int run_tray(bool dev, bool open) {
     std::wstring tag = dev ? L"." + std::to_wstring(data_tag()) : L"";   // Entwicklung: je Datenordner ein Tray, das echte bleibt unberührt
     if (dev) log_to(data_dir() + L"\\tray.log");
-    CreateMutexW(nullptr, FALSE, (L"Local\\" APP_NAME L".Tray" + tag).c_str());
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {   // läuft schon: dort Bescheid geben, statt wortlos zu enden
+    HANDLE mx = CreateMutexW(nullptr, FALSE, (L"Local\\" APP_NAME L".Tray" + tag).c_str());
+    bool exists = GetLastError() == ERROR_ALREADY_EXISTS;
+    if (exists && GetEnvironmentVariableW(L"POLTERGEIST_RESTARTED", nullptr, 0)) {   // Neustart nach einem Update: das alte Tray beendet sich gerade
+        for (int i = 0; i < 50 && exists; i++) {
+            CloseHandle(mx);
+            Sleep(200);
+            mx = CreateMutexW(nullptr, FALSE, (L"Local\\" APP_NAME L".Tray" + tag).c_str());
+            exists = GetLastError() == ERROR_ALREADY_EXISTS;
+        }
+    }
+    SetEnvironmentVariableW(L"POLTERGEIST_RESTARTED", nullptr);
+    if (exists) {   // läuft schon: dort Bescheid geben, statt wortlos zu enden
         for (int i = 0; i < 20; i++) {
             if (HWND other = FindWindowW(APP_NAME L".Tray", (APP_NAME + tag).c_str())) { PostMessageW(other, WM_RUNNING, 0, 0); break; }
             Sleep(100);
@@ -285,16 +433,36 @@ int run_tray(bool dev, bool open) {
     HANDLE watch = FindFirstChangeNotificationW(addons_dir().c_str(), FALSE, FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_FILE_NAME);
     DWORD handles = watch != INVALID_HANDLE_VALUE;
     check_addons(true);
+    g_notified = notified_load();
+    g_exe = exe_path();
+    GetFileAttributesExW(g_exe.c_str(), GetFileExInfoStandard, &g_exe_attr);
+    HANDLE ewatch = FindFirstChangeNotificationW(exe_dir().c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE);
+    open_uwatch();
+    if (g_uwatch == INVALID_HANDLE_VALUE) SetTimer(w, 3, 30000, retry_uwatch);
     if (open) open_starts_host(dev);
     for (;;) {
-        DWORD r = MsgWaitForMultipleObjectsEx(handles, &watch, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        if (handles && r == WAIT_OBJECT_0) {
-            SetTimer(w, 1, 1500, settled);
-            if (!FindNextChangeNotification(watch)) handles = 0;
+        HANDLE hs[3];
+        int which[3];
+        DWORD n = 0;
+        if (handles) { hs[n] = watch; which[n++] = 0; }
+        if (g_uwatch != INVALID_HANDLE_VALUE) { hs[n] = g_uwatch; which[n++] = 1; }
+        if (ewatch != INVALID_HANDLE_VALUE) { hs[n] = ewatch; which[n++] = 2; }
+        DWORD r = MsgWaitForMultipleObjectsEx(n, hs, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (r < n) {
+            if (which[r] == 0) {
+                SetTimer(w, 1, 1500, settled);
+                if (!FindNextChangeNotification(watch)) handles = 0;
+            } else if (which[r] == 1) {
+                SetTimer(w, 2, 1000, upd_settled);
+                if (!FindNextChangeNotification(g_uwatch)) g_uwatch = INVALID_HANDLE_VALUE;
+            } else {
+                SetTimer(w, 4, 3000, exe_changed);
+                if (!FindNextChangeNotification(ewatch)) ewatch = INVALID_HANDLE_VALUE;
+            }
         }
         MSG m;
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
-            if (m.message == WM_QUIT) return 0;
+            if (m.message == WM_QUIT) { if (mx) CloseHandle(mx); return 0; }
             DispatchMessageW(&m);
         }
     }
