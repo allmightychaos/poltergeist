@@ -1,14 +1,17 @@
 // Auto-Updates (Konzept: docs/AUTO-UPDATE.md). Installiert wird nur auf Klick, nie von selbst.
 //   Host      update_start(): ein Thread wartet ohne Polling auf die Ereignisse "Prüfen" und "Installieren" und auf den Tageszeitpunkt.
 //   --update-check          Hilfsprozess (nur er lädt WinHTTP): fragt die Releases ab und schreibt update-check.json im Datenordner.
-//   --update-apply ORDNER PID   Hilfsprozess als SYSTEM: lädt herunter, prüft die Signatur, tauscht Add-ons und exe aus, startet den Host neu
-//                           und stellt die alte Fassung zurück, wenn sich der neue nicht binnen 60 s meldet.
+//   --update-apply ORDNER PID STARTZEIT   Hilfsprozess als SYSTEM: lädt herunter, prüft die Signatur, lässt die neue exe einen Selbsttest
+//                           (--selftest) bestehen, tauscht Add-ons und exe aus, startet den Host neu und stellt die alte Fassung zurück,
+//                           wenn sich der neue nicht binnen 60 s meldet. PID und STARTZEIT (FILETIME) bezeichnen den Host, der beendet wird.
+//   --selftest              neue exe prüft sich selbst (Version, bcrypt, JSON, DLLs): kein Fenster, kein Netz, nichts wird geschrieben.
 // Dateien im Datenordner (nur SYSTEM und Administratoren): update-check.json (Ergebnis der Prüfung), update-run.json (Stand der Installation),
 // updates\<Version>\ (Downloads). public\update.json ist die einzige Datei, die auch normale Benutzer lesen dürfen (Tray); der Host schreibt sie.
 #include "app.h"
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <sddl.h>
+#include <aclapi.h>
 #include <tlhelp32.h>
 #include <atomic>
 #include <ctime>
@@ -21,6 +24,8 @@ namespace fs = std::filesystem;
 
 // Öffentlicher Schlüssel (ECDSA P-256, X und Y als 128 Hex-Zeichen). Nur mit --data darf die Config "update_pubkey" ihn ersetzen (Tests).
 static const char PUBKEY_HEX[] = "a0697b06e31f03e02f69c80424d60539202f245d2577da304eb87be0ae8c77acec011cd4fb1a24c8b7231fb67f078f5db25d36a94e8aecfb0da25a03d82f4933";
+// Ersatzschlüssel (Notfall: liegt offline). Eine Signatur mit einem der beiden Schlüssel gilt. Mit --data ersetzt "update_pubkey2" ihn (Tests).
+static const char PUBKEY2_HEX[] = "320360cae8a0976fa829b1f8d28e7b41d56d0cc05eb95e6a63f0a9778acd4728d2753abff07f70c91031b9cfe30ceebc11afef59709678d09b539c602aa4350a";
 // Quelle: fest im Code. Nur mit --data darf die Config "update_url" sie ersetzen (Tests, dort auch http).
 static const wchar_t RELEASES_URL[] = L"https://api.github.com/repos/allmightychaos/poltergeist/releases";
 static const wchar_t DOWNLOAD_PREFIX[] = L"https://github.com/allmightychaos/poltergeist/releases/download/";
@@ -80,18 +85,21 @@ static Json read_cfg() {
 static std::string pubkey_hex(const Json& c) {   // ohne --data immer der einkompilierte Schlüssel
     return data_dir_custom() && c.find("update_pubkey") ? c.str("update_pubkey") : std::string(PUBKEY_HEX);
 }
+static std::string pubkey2_hex(const Json& c) {
+    return data_dir_custom() && c.find("update_pubkey2") ? c.str("update_pubkey2") : std::string(PUBKEY2_HEX);
+}
 static std::wstring base_url(const Json& c) {
     return data_dir_custom() && !c.str("update_url").empty() ? widen(c.str("update_url")) : std::wstring(RELEASES_URL);
 }
 static bool download_url_ok(const std::wstring& u, const Json& c) {   // woher Dateien kommen dürfen
-    if (!data_dir_custom()) return u.compare(0, wcslen(DOWNLOAD_PREFIX), DOWNLOAD_PREFIX) == 0 && u.size() < 1024;
+    if (!data_dir_custom()) return _wcsnicmp(u.c_str(), DOWNLOAD_PREFIX, wcslen(DOWNLOAD_PREFIX)) == 0 && u.size() < 1024;   // Host, Besitzer und Repo ohne Groß-/Kleinschreibung
     std::wstring b = base_url(c);
     size_t e = b.find(L'/', b.find(L"://") + 3);
     std::wstring origin = b.substr(0, e);
-    return u.size() < 1024 && u.compare(0, origin.size() + 1, origin + L"/") == 0;
+    return u.size() < 1024 && _wcsnicmp(u.c_str(), (origin + L"/").c_str(), origin.size() + 1) == 0;
 }
 static bool notes_url_ok(const std::wstring& u, const Json& c) {
-    return u.size() < 1024 && (data_dir_custom() ? download_url_ok(u, c) : u.compare(0, wcslen(NOTES_PREFIX), NOTES_PREFIX) == 0);
+    return u.size() < 1024 && (data_dir_custom() ? download_url_ok(u, c) : _wcsnicmp(u.c_str(), NOTES_PREFIX, wcslen(NOTES_PREFIX)) == 0);
 }
 static bool plain_name(const std::string& n) {
     if (n.empty() || n.size() > 64) return false;
@@ -128,6 +136,13 @@ static std::string sha_handle(HANDLE h) {   // ab Dateianfang; "" bei Lesefehler
     BCryptDestroyHash(hh);
     return out;
 }
+static std::string sha_file(const std::wstring& path) {   // ganze Datei, ohne Größengrenze von read_file
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return "";
+    std::string r = sha_handle(h);
+    CloseHandle(h);
+    return r;
+}
 static bool verify_signature(const std::string& data, const std::string& sig, const std::string& pub_hex) {
     if (sig.size() != 64 || pub_hex.size() != 128) return false;
     unsigned char blob[8 + 64] = { 'E', 'C', 'S', '1', 32, 0, 0, 0 };   // BCRYPT_ECDSA_PUBLIC_P256_MAGIC, 32 Byte je Koordinate
@@ -150,6 +165,9 @@ static bool verify_signature(const std::string& data, const std::string& sig, co
         BCryptCloseAlgorithmProvider(alg, 0);
     }
     return ok;
+}
+static bool verify_any(const std::string& data, const std::string& sig, const Json& c) {
+    return verify_signature(data, sig, pubkey_hex(c)) || verify_signature(data, sig, pubkey2_hex(c));
 }
 // SHA256SUMS: Zeilen "<64 Hex klein>  <Name>"; jede Abweichung macht die ganze Datei ungültig
 static bool parse_sums(const std::string& text, std::map<std::string, std::string>& out) {
@@ -306,11 +324,12 @@ int run_update_check() {
 static std::mutex g_um;
 static Json g_info = Json::object();
 static std::string g_last_public;
-static bool g_installing = false;
-static long long g_last_install = 0;
+static std::atomic<bool> g_installing{false};   // Download bis Austausch; host.cpp liest es ohne g_um (update_installing)
+static long long g_last_install = 0, g_last_event_refuse = 0;
 static HANDLE g_ev_check, g_ev_install;
 
 bool actions_running();   // host.cpp
+bool update_installing() { return g_installing; }
 
 static std::wstring public_file() { return data_dir() + L"\\public\\update.json"; }
 
@@ -358,25 +377,82 @@ static void write_run(const std::string& version, const char* state, const std::
     if (!write_file(dfile(L"update-run.json"), r.dump(2))) log("[update] FEHLER: update-run.json nicht schreibbar");
 }
 
-static std::string ack_version() {   // Version laut update-run.json bei Stand "restarting"
-    Json r;
-    return read_json(dfile(L"update-run.json"), r) && r.str("state") == "restarting" ? r.str("version") : "";
+static bool move_retry(const std::wstring& from, const std::wstring& to, bool replace) {   // ein Virenscanner kann kurz festhalten
+    for (int i = 0; i < 10; i++) {
+        if (MoveFileExW(from.c_str(), to.c_str(), (replace ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH)) return true;
+        DWORD e = GetLastError();
+        if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED) return false;
+        Sleep(200);
+    }
+    return false;
 }
 
-static void cleanup_leftovers(const std::wstring& dir) {
+// Gehört das Objekt SYSTEM oder den Administratoren? Sonst hat es jemand anderes vorab unter diesem Namen angelegt. Ohne strict gilt auch der eigene
+// Besitzer (die Tests laufen als Benutzer).
+static bool owner_ok(HANDLE h, bool strict = false) {
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (GetSecurityInfo(h, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) || !owner) return false;
+    bool ok = IsWellKnownSid(owner, WinLocalSystemSid) || IsWellKnownSid(owner, WinBuiltinAdministratorsSid);
+    HANDLE t;
+    if (!ok && !strict && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t)) {
+        DWORD n = 0;
+        GetTokenInformation(t, TokenOwner, nullptr, 0, &n);
+        std::vector<char> b(n);
+        ok = n && GetTokenInformation(t, TokenOwner, b.data(), n, &n) && EqualSid(owner, ((TOKEN_OWNER*)b.data())->Owner);
+        CloseHandle(t);
+    }
+    LocalFree(sd);
+    return ok;
+}
+
+// Der Hilfsprozess --update-apply hält diesen Mutex, solange er läuft
+static std::wstring apply_mutex_name() { return std::wstring(L"Global\\Poltergeist.UpdateApply") + (data_dir_custom() ? L"." + std::to_wstring(data_tag()) : L""); }
+static bool helper_alive() {
+    HANDLE h = OpenMutexW(SYNCHRONIZE | READ_CONTROL, FALSE, apply_mutex_name().c_str());
+    if (!h) return false;
+    bool ok = owner_ok(h);
+    CloseHandle(h);
+    return ok;
+}
+
+// Version laut update-run.json, wenn der Host nach einem Austausch gestartet wurde: Stand "restarting", oder "running" ohne laufenden Hilfsprozess (Absturz nach dem Austausch)
+static std::string ack_version(bool helper) {
+    Json r;
+    if (!read_json(dfile(L"update-run.json"), r)) return "";
+    std::string st = r.str("state");
+    return st == "restarting" || (st == "running" && !helper) ? r.str("version") : "";
+}
+
+// Reste eines unterbrochenen Austauschs (Absturz, Stromausfall): ein Add-on-Ordner, der in .update-alt liegt, am Ziel aber fehlt, kommt zurück.
+// Muss vor jedem Aufräumen laufen. Fehlt Poltergeist.exe selbst, kann nichts starten: dann von Hand Poltergeist.exe.alt zurückbenennen (core/README).
+static void recover_addons() {
+    std::wstring root = addons_dir(), alt = root + L"\\.update-alt";
     std::error_code ec;
-    fs::remove_all(dir + L"\\addons\\.update-alt", ec);
+    for (auto& d : fs::directory_iterator(alt, ec)) {
+        if (!d.is_directory(ec)) continue;
+        std::wstring name = d.path().filename().wstring(), dst = root + L"\\" + name;
+        if (fs::exists(dst, ec)) continue;
+        if (move_retry(d.path().wstring(), dst, false)) log("[update] Add-on '" + narrow(name) + "' aus .update-alt zurückgestellt (unterbrochenes Update)");
+        else log("[update] FEHLER: Add-on '" + narrow(name) + "' ließ sich nicht aus .update-alt zurückstellen");
+    }
+}
+
+static void cleanup_leftovers(const std::wstring& dir, bool full) {
+    std::error_code ec;
+    if (full) fs::remove_all(dir + L"\\addons\\.update-alt", ec);
+    else fs::remove(dir + L"\\addons\\.update-alt", ec);   // nur leer: sonst liegt dort noch ein alter Add-on-Ordner, der zurückgestellt werden muss
     fs::remove_all(dir + L"\\addons\\.update-neu", ec);
 }
 
 // Nach erfolgreichem Update: alte exe und Downloads löschen. Die alte exe läuft evtl. noch kurz (Hilfsprozess, altes Tray): bis 60 s wiederholen.
-static void finish_update(std::wstring exe) {
+static void finish_update(std::wstring exe, bool full) {
     for (int i = 0; i < 30; i++) {
         std::error_code ec;
         fs::remove(exe + L".alt", ec);
         bool gone = !fs::exists(exe + L".alt", ec);
         if (gone) {
-            cleanup_leftovers(exe.substr(0, exe.find_last_of(L'\\')));
+            cleanup_leftovers(exe.substr(0, exe.find_last_of(L'\\')), full);
             fs::remove_all(dfile(L"updates"), ec);
             return;
         }
@@ -385,14 +461,20 @@ static void finish_update(std::wstring exe) {
     log("[update] FEHLER: Poltergeist.exe.alt ließ sich nicht löschen");
 }
 
-static HANDLE make_event(const wchar_t* base) {
+static HANDLE make_event(const wchar_t* base, bool strict) {
     std::wstring name = std::wstring(L"Global\\Poltergeist.") + base + (data_dir_custom() ? L"." + std::to_wstring(data_tag()) : L"");
     // SYSTEM und Administratoren alles, angemeldete Benutzer nur Setzen und Warten: damit kann ein Tray eine Anfrage stellen, mehr nicht
     PSECURITY_DESCRIPTOR sd = nullptr;
     SECURITY_ATTRIBUTES sa = { sizeof sa };
     if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x100002;;;IU)", SDDL_REVISION_1, &sd, nullptr)) sa.lpSecurityDescriptor = sd;
     HANDLE h = CreateEventW(&sa, FALSE, FALSE, name.c_str());
+    DWORD err = GetLastError();
     if (sd) LocalFree(sd);
+    if (h && err == ERROR_ALREADY_EXISTS && !owner_ok(h, strict)) {   // den Namen hat jemand vorab belegt (er könnte das Ereignis dauernd setzen oder nie): nicht benutzen
+        log("[update] FEHLER: Ereignis " + narrow(std::wstring(base)) + " gehört weder SYSTEM noch den Administratoren, wird nicht benutzt");
+        CloseHandle(h);
+        h = nullptr;
+    }
     return h;
 }
 
@@ -407,7 +489,25 @@ static void make_public_dir() {
     if (sd) LocalFree(sd);
 }
 
+// Nach einem erfolgreichen Update trägt der neue Host seine Version in den vorhandenen Uninstall-Eintrag von Poltergeist ein (er läuft als SYSTEM).
+// Mit --data nur in einen Testschlüssel (HKCU), nie in die echte Registry; ein fehlender Eintrag wird nicht angelegt.
+static void set_display_version() {
+    bool test = data_dir_custom();
+    std::wstring sub = test ? L"Software\\Poltergeist-Test\\" + std::to_wstring(data_tag()) : L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" APP_NAME;
+    HKEY k;
+    if (RegOpenKeyExW(test ? HKEY_CURRENT_USER : HKEY_LOCAL_MACHINE, sub.c_str(), 0, KEY_SET_VALUE, &k)) return;
+    static const wchar_t v[] = L"" APP_VERSION;
+    if (RegSetValueExW(k, L"DisplayVersion", 0, REG_SZ, (const BYTE*)v, sizeof v)) log("[update] FEHLER: DisplayVersion nicht schreibbar");
+    RegCloseKey(k);
+}
+
 static std::wstring quote(const std::wstring& s) { return L"\"" + s + L"\""; }
+
+static unsigned long long start_time(HANDLE p) {   // FILETIME des Prozessstarts
+    FILETIME c, e, k, u;
+    if (!GetProcessTimes(p, &c, &e, &k, &u)) return 0;
+    return (unsigned long long)c.dwHighDateTime << 32 | c.dwLowDateTime;
+}
 
 // Hilfsprozess starten und warten (hidden). timeout_ms überschritten: beenden.
 static DWORD run_helper(const std::wstring& args, DWORD timeout_ms, bool breakaway) {
@@ -416,8 +516,16 @@ static DWORD run_helper(const std::wstring& args, DWORD timeout_ms, bool breakaw
     PROCESS_INFORMATION pi = {};
     DWORD flags = CREATE_NO_WINDOW | (breakaway ? CREATE_BREAKAWAY_FROM_JOB : 0);
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &si, &pi)) {
-        if (breakaway) return run_helper(args, timeout_ms, false);   // die Aufgabe erlaubt kein Ausbrechen aus ihrem Job
+        if (breakaway) {
+            log("[update] Hilfsprozess konnte nicht aus dem Job ausbrechen (Fehler " + std::to_string(GetLastError()) + "), er startet im Job der Aufgabe");
+            return run_helper(args, timeout_ms, false);   // die Aufgabe erlaubt kein Ausbrechen aus ihrem Job
+        }
         return (DWORD)-1;
+    }
+    if (breakaway) {
+        BOOL in_job = FALSE;
+        IsProcessInJob(pi.hProcess, nullptr, &in_job);
+        log(in_job ? "[update] Hilfsprozess läuft trotz Ausbrechen noch in einem Job" : "[update] Hilfsprozess ist aus dem Job ausgebrochen (läuft in keinem Job)");
     }
     DWORD code = (DWORD)-1;
     if (WaitForSingleObject(pi.hProcess, timeout_ms) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
@@ -446,7 +554,7 @@ static void do_install_thread() {
     fs::remove_all(dfile(L"updates"), ec);
     fs::create_directories(dir, ec);
     log("[update] Installation von " + ver + " beginnt");
-    DWORD code = run_helper(L"--update-apply " + quote(dir) + L" " + std::to_wstring(GetCurrentProcessId()), 40 * 60 * 1000, true);
+    DWORD code = run_helper(L"--update-apply " + quote(dir) + L" " + std::to_wstring(GetCurrentProcessId()) + L" " + std::to_wstring(start_time(GetCurrentProcess())), 40 * 60 * 1000, true);
     log("[update] Installation beendet, Code " + std::to_string((int)code));
     std::lock_guard<std::mutex> l(g_um);
     g_installing = false;
@@ -460,6 +568,10 @@ Reply update_install(const std::string& ip, bool via_event) {
     auto refuse = [&](int code, const char* why) {
         r.code = code;
         r.body["error"] = why;
+        if (via_event) {   // das Ereignis kann jeder Benutzer beliebig oft setzen: höchstens eine Abweisung je 30 s wird verarbeitet, der Rest still verworfen
+            if (now - g_last_event_refuse < (data_dir_custom() ? 3 : 30)) return r;
+            g_last_event_refuse = now;
+        }
         log("[update] Installation abgewiesen (" + ip + "): " + why);
         Json run;
         std::string st = read_json(dfile(L"update-run.json"), run) ? run.str("state") : "";
@@ -469,10 +581,10 @@ Reply update_install(const std::string& ip, bool via_event) {
     if (g_installing) return refuse(409, "busy");
     refresh_locked();
     if (!g_info.flag("available", false)) return refuse(404, "no_update");
-    if (actions_running()) return refuse(409, "busy");
-    if (now - g_last_install < (data_dir_custom() ? 2 : 60)) return refuse(429, "rate_limited");
+    g_installing = true;   // erst setzen, dann Aktionen zählen: Aktionen prüfen es unter derselben Sperre, so rutscht keine dazwischen
+    if (actions_running()) { g_installing = false; return refuse(409, "busy"); }
+    if (now - g_last_install < (data_dir_custom() ? 2 : 60)) { g_installing = false; return refuse(429, "rate_limited"); }
     g_last_install = now;
-    g_installing = true;
     refresh_locked();
     std::thread(do_install_thread).detach();
     r.code = 202;
@@ -501,23 +613,52 @@ static void update_thread() {
 
 void update_start() {
     make_public_dir();
-    g_ev_check = make_event(L"UpdateCheck");
-    g_ev_install = make_event(L"UpdateInstall");
+    Json c = read_cfg();
+    bool test = data_dir_custom();
+    bool strict = test && c.flag("update_strict_owner", false);   // nur Tests: auch den eigenen Besitzer als fremd behandeln
+    bool no_ack = test && c.flag("update_test_no_ack", false);    // nur Tests: der Host meldet sich nach einem Austausch nicht (löst das Zurückrollen aus)
+    g_ev_check = make_event(L"UpdateCheck", strict);
+    g_ev_install = make_event(L"UpdateInstall", strict);
     std::wstring exe = exe_path();
+    bool helper = helper_alive();
+    if (!helper) recover_addons();   // zuerst, noch bevor irgendetwas aufgeräumt wird
     {
         std::lock_guard<std::mutex> l(g_um);
-        std::string v = ack_version();
-        if (!v.empty() && v == APP_VERSION) {   // der neue Host meldet sich: das Update hat geklappt
+        std::string v = ack_version(helper);
+        Json run;
+        std::string st = read_json(dfile(L"update-run.json"), run) ? run.str("state") : "";
+        if (no_ack) log("[update] Test: keine Meldung an den Hilfsprozess");
+        else if (!v.empty() && v == APP_VERSION) {   // der neue Host meldet sich: das Update hat geklappt
             write_run(v, "ok", "");
+            set_display_version();
             log("[update] Update auf " + v + " erfolgreich");
+        } else if (!helper && (st == "running" || st == "restarting")) {
+            write_run(run.str("version"), "failed", "interrupted");   // der Hilfsprozess lebt nicht mehr: das Update wurde unterbrochen, Aufräumen darf wieder laufen
+            log("[update] Ein früheres Update (" + run.str("version") + ") wurde unterbrochen, als abgebrochen vermerkt");
         }
         refresh_locked();
     }
     Json run;
     std::string state = read_json(dfile(L"update-run.json"), run) ? run.str("state") : "";
-    if (state != "running" && state != "restarting") std::thread(finish_update, exe).detach();   // Reste eines früheren Updates
+    if (state == "failed" && run.str("message") == "rollback_failed") log("[update] FEHLER: Das Zurückstellen nach einem Update ist unvollständig. Poltergeist.exe.alt und addons\\.update-alt bleiben liegen (Wiederherstellung von Hand: core/README)");
+    else if (state != "running" && state != "restarting") std::thread(finish_update, exe, state == "ok").detach();   // Reste eines früheren Updates
     if (g_ev_check && g_ev_install) std::thread(update_thread).detach();
     else log("[update] FEHLER: Ereignisse nicht anlegbar, Updates nur über HA");
+}
+
+// ---------------------------------------------------------------- --selftest
+// Die neue exe prüft sich selbst, bevor sie eingesetzt wird: Version, bcrypt, JSON, Umwandlung und alle DLLs, die sie später lädt.
+// Kein Fenster, kein Netz, nichts wird geschrieben. 0 = in Ordnung.
+int run_selftest() {
+    if (strcmp(version_marker(), APP_VERSION)) return 10;
+    if (sha256("abc") != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") return 11;
+    Json j;
+    if (!Json::parse("{\"a\":[1,2]}", j) || j.type != Json::Obj || !j.find("a")) return 12;
+    if (widen(narrow(L"äx")) != L"äx") return 13;
+    static const wchar_t* const dlls[] = { L"httpapi.dll", L"bcrypt.dll", L"winhttp.dll", L"wtsapi32.dll", L"userenv.dll", L"iphlpapi.dll", L"version.dll",
+                                           L"powrprof.dll", L"comdlg32.dll", L"comctl32.dll" };
+    for (auto d : dlls) if (!LoadLibraryExW(d, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) return 20;
+    return 0;
 }
 
 // ---------------------------------------------------------------- --update-apply
@@ -535,24 +676,14 @@ static int apply_fail(const std::string& why, const std::wstring& dir) {
     return 1;
 }
 
-static bool move_retry(const std::wstring& from, const std::wstring& to, bool replace) {   // ein Virenscanner kann kurz festhalten
-    for (int i = 0; i < 10; i++) {
-        if (MoveFileExW(from.c_str(), to.c_str(), (replace ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH)) return true;
-        DWORD e = GetLastError();
-        if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED) return false;
-        Sleep(200);
-    }
-    return false;
-}
-
 static BOOL CALLBACK tray_window(HWND w, LPARAM lp) {
     wchar_t cls[64];
     DWORD pid;
     if (GetClassNameW(w, cls, 64) && !wcscmp(cls, APP_NAME L".Tray") && GetWindowThreadProcessId(w, &pid)) ((std::vector<DWORD>*)lp)->push_back(pid);
     return TRUE;
 }
-// Prozesse mit genau diesem Programm beenden (ein hängender neuer Host), nie uns selbst und nie ein Tray
-static void kill_image(const std::wstring& path) {
+// Prozesse beenden, auf die pred(pid, Bildpfad) passt; nie uns selbst und nie ein Tray
+static void kill_where(const std::function<bool(DWORD, const std::wstring&)>& pred) {
     std::vector<DWORD> trays;
     EnumWindows(tray_window, (LPARAM)&trays);
     HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -563,19 +694,30 @@ static void kill_image(const std::wstring& path) {
         if (!p) continue;
         wchar_t img[1024];
         DWORD n = 1024;
-        if (QueryFullProcessImageNameW(p, 0, img, &n) && !_wcsicmp(img, path.c_str()) && TerminateProcess(p, 1)) WaitForSingleObject(p, 5000);
+        if (QueryFullProcessImageNameW(p, 0, img, &n) && pred(e.th32ProcessID, img) && TerminateProcess(p, 1)) WaitForSingleObject(p, 5000);
         CloseHandle(p);
     }
     CloseHandle(s);
 }
+// Ein hängender neuer Host: nur Prozesse in Sitzung 0 (die des Aufgabenplaners und der Hilfsprozesse). Mit --data die eigene Sitzung (Tests laufen als Benutzer).
+static void kill_image(const std::wstring& path) {
+    DWORD mine = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &mine);
+    kill_where([&](DWORD pid, const std::wstring& img) {
+        DWORD sid = 0xFFFFFFFF;
+        return !_wcsicmp(img.c_str(), path.c_str()) && ProcessIdToSessionId(pid, &sid) && (sid == 0 || (data_dir_custom() && sid == mine));
+    });
+}
+// Prozesse aus einem Add-on-Ordner (ein laufendes status_command hielte ihn fest und ließe ihn sich nicht verschieben)
+static void kill_under(const std::wstring& dir) {
+    std::wstring prefix = dir + L"\\";
+    kill_where([&](DWORD, const std::wstring& img) { return img.size() > prefix.size() && !_wcsnicmp(img.c_str(), prefix.c_str(), prefix.size()); });
+}
 
-// Host (neu) starten. kill_pid: der alte Host wird vorher beendet. Mit Exit-Code 1: Falls die Aufgabe ihren Job noch hält, startet sie der
-// Aufgabenplaner dank "bei Fehler neu starten" nach einer Minute selbst.
-static bool restart_host(DWORD kill_pid) {
-    if (kill_pid) {
-        HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, kill_pid);
-        if (h) { TerminateProcess(h, 1); WaitForSingleObject(h, 10000); CloseHandle(h); }
-    }
+// Host (neu) starten. host: der alte Host wird vorher beendet (Handle, vorher als derselbe Prozess geprüft). Mit Exit-Code 1: Falls die Aufgabe ihren Job
+// noch hält, startet sie der Aufgabenplaner dank "bei Fehler neu starten" nach einer Minute selbst.
+static bool restart_host(HANDLE host) {
+    if (host) { TerminateProcess(host, 1); WaitForSingleObject(host, 10000); }
     if (data_dir_custom()) {   // Test: ohne die echte Aufgabe, der Testhost wird selbst gestartet
         std::wstring cmd = quote(g_exe) + L" --host --data " + quote(data_dir());
         STARTUPINFOW si = { sizeof si };
@@ -597,27 +739,77 @@ static bool wait_for(const std::function<bool()>& f, int seconds, const std::fun
     return f();
 }
 
-struct Swapped { std::wstring name; };
-static void undo_addons(const std::vector<std::wstring>& done, const std::wstring& root) {
-    for (auto it = done.rbegin(); it != done.rend(); ++it) {
-        std::error_code ec;
-        fs::remove_all(root + L"\\" + *it, ec);
-        move_retry(g_dir_alt + L"\\" + *it, root + L"\\" + *it, false);
+// Selbsttest der (schon geprüften) neuen exe in einem eigenen Prozess; ms überschritten gilt als nicht bestanden
+static bool selftest(const std::wstring& exe, DWORD ms) {
+    std::wstring cmd = quote(exe) + L" --selftest";
+    STARTUPINFOW si = { sizeof si };
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        log("[update] Selbsttest: neue exe nicht startbar (Fehler " + std::to_string(GetLastError()) + ")");
+        return false;
     }
+    DWORD code = (DWORD)-1;
+    if (WaitForSingleObject(pi.hProcess, ms) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+    else TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (code) log("[update] Selbsttest der neuen exe fehlgeschlagen, Code " + std::to_string((int)code));
+    return code == 0;
 }
 
-int run_update_apply(const std::wstring& dir, DWORD host_pid) {
+// Den alten Add-on-Ordner zurückstellen: den neuen (samt Prozessen daraus) entfernen, den alten aus .update-alt zurückbewegen.
+// false = nicht geschafft; dann bleibt der alte Ordner in .update-alt liegen.
+static bool put_back(const std::wstring& n, const std::wstring& root) {
+    std::wstring dst = root + L"\\" + n, src = g_dir_alt + L"\\" + n;
+    std::error_code ec;
+    for (int i = 0; i < 15; i++) {
+        kill_under(dst);
+        fs::remove_all(dst, ec);
+        if (!fs::exists(dst, ec)) break;
+        Sleep(300);
+    }
+    if (fs::exists(dst, ec)) return false;
+    return move_retry(src, dst, false) && fs::exists(dst, ec);
+}
+static bool undo_addons(const std::vector<std::wstring>& done, const std::wstring& root) {
+    bool ok = true;
+    for (auto it = done.rbegin(); it != done.rend(); ++it)
+        if (!put_back(*it, root)) { ok = false; log("[update] FEHLER: Add-on-Ordner '" + narrow(*it) + "' ließ sich nicht zurückstellen, der alte liegt in addons\\.update-alt"); }
+    return ok;
+}
+static bool same_process(HANDLE p, unsigned long long start) {
+    wchar_t img[1024];
+    DWORD n = 1024;
+    return start && start_time(p) == start && QueryFullProcessImageNameW(p, 0, img, &n) && !_wcsicmp(img, g_exe.c_str());
+}
+
+int run_update_apply(const std::wstring& dir, DWORD host_pid, unsigned long long host_start) {
     log_to(dfile(L"poltergeist.log"));
     g_exe = exe_path();
     std::wstring root = addons_dir();
     g_dir_neu = root + L"\\.update-neu";
     g_dir_alt = root + L"\\.update-alt";
-    Json c = read_cfg(), chk;
+    std::error_code ec;
+
+    // 0. Eingaben prüfen, bevor irgendetwas gelöscht werden kann: der Ordner muss ein Unterordner von updates\ sein, die Config muss lesbar sein
+    fs::path updates = fs::weakly_canonical(dfile(L"updates"), ec), given = fs::weakly_canonical(dir, ec);
+    if (ec || given.filename().empty() || _wcsicmp(given.parent_path().c_str(), updates.c_str())) {
+        log("[update] abgebrochen: der Ordner liegt nicht in " + narrow(updates.wstring()) + ", nichts gelöscht");
+        return 1;
+    }
+    Json c, chk;
+    if (!read_json(dfile(L"config.json"), c)) { log("[update] abgebrochen: config.json nicht lesbar, nichts verändert"); return 1; }
+    HANDLE running = CreateMutexW(nullptr, TRUE, apply_mutex_name().c_str());   // bleibt bis zum Ende des Prozesses offen
+    if (running && GetLastError() == ERROR_ALREADY_EXISTS && owner_ok(running)) { log("[update] abgebrochen: ein anderer Hilfsprozess läuft schon"); return 1; }
+
     if (!read_json(dfile(L"update-check.json"), chk)) return apply_fail("check", dir);
     g_target = chk.str("latest");
     Ver tv = parse_ver(g_target), iv = parse_ver(APP_VERSION);
     if (!tv.ok || cmp(tv, iv) <= 0) return apply_fail("version", dir);   // nur höher, nie gleich oder herunter
     if (!data_dir_custom() && _wcsicmp(exe_dir().c_str(), install_dir().c_str())) return apply_fail("path", dir);
+    // der Host, den wir später beenden: dasselbe Programm und dieselbe Startzeit wie beim Start (eine wiederverwendete PID trifft keinen Fremden)
+    HANDLE host = host_pid ? OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, host_pid) : nullptr;
+    if (!host || !same_process(host, host_start)) return apply_fail("host", dir);
     int ack_seconds = data_dir_custom() ? (int)c.num("update_ack_seconds", 60) : 60;
     write_run(g_target, "running", "");
     auto assets = chk.find("assets");
@@ -629,7 +821,7 @@ int run_update_apply(const std::wstring& dir, DWORD host_pid) {
     std::string sums, sig;
     if (!has_assets(chk) || !http_mem(url_of("SHA256SUMS"), false, SUMS_MAX, sums, err) || !http_mem(url_of("SHA256SUMS.sig"), false, 64, sig, err))
         return apply_fail("download", dir);
-    if (!verify_signature(sums, sig, pubkey_hex(c))) return apply_fail("signature", dir);
+    if (!verify_any(sums, sig, c)) return apply_fail("signature", dir);
     std::map<std::string, std::string> hashes;
     if (!parse_sums(sums, hashes)) return apply_fail("sums", dir);
 
@@ -663,14 +855,12 @@ int run_update_apply(const std::wstring& dir, DWORD host_pid) {
         zips.push_back({ a.name, path });
     }
 
-    // 4. bereitstellen: exe als Nebendatei (noch einmal geprüft), Add-ons ausgepackt
-    std::error_code ec;
+    // 4. bereitstellen: exe als Nebendatei (noch einmal geprüft, per Handle: sie kann größer sein, als read_file liest), Add-ons ausgepackt
     fs::remove_all(g_dir_neu, ec);
     fs::remove_all(g_dir_alt, ec);
     fs::create_directories(g_dir_neu, ec);
     std::wstring neu = g_exe + L".neu";
-    std::string back;
-    if (!write_file(neu, exe_bytes) || !read_file(neu, back) || sha_mem(back) != h->second) return apply_fail("write", dir);
+    if (!write_file(neu, exe_bytes) || sha_file(neu) != h->second) return apply_fail("write", dir);
     for (auto& [name, zip] : zips) {
         if (!unpack_zip(zip, g_dir_neu)) return apply_fail("unpack", dir);
         std::string text;
@@ -681,17 +871,28 @@ int run_update_apply(const std::wstring& dir, DWORD host_pid) {
             || !fs::exists(g_dir_neu + L"\\" + widen(name) + L"\\" + widen(exe_name), ec))
             return apply_fail("manifest", dir);
     }
+    if (!selftest(neu, 20000)) return apply_fail("selftest", dir);   // erst jetzt, mit allem geprüft: die neue exe muss sich starten und selbst prüfen lassen
 
-    // 5. austauschen: erst Add-ons (atomar je Ordner), dann die exe
+    // 5. austauschen: erst Add-ons (atomar je Ordner), dann die exe. Der Host startet seit "installing" keine Add-on-Prozesse mehr; die noch laufenden werden beendet.
     fs::create_directories(g_dir_alt, ec);
     std::vector<std::wstring> done;
+    auto move_dir = [&](const std::wstring& from, const std::wstring& to, const std::wstring& folder) {
+        for (int i = 0; i < 3; i++) {
+            kill_under(folder);
+            if (move_retry(from, to, false)) return true;
+        }
+        return false;
+    };
     for (auto& [name, zip] : zips) {
         std::wstring n = widen(name);
-        if (!move_retry(root + L"\\" + n, g_dir_alt + L"\\" + n, false)) { undo_addons(done, root); return apply_fail("swap", dir); }
+        if (!move_dir(root + L"\\" + n, g_dir_alt + L"\\" + n, root + L"\\" + n)) {
+            bool ok = undo_addons(done, root);
+            return apply_fail(ok ? "swap" : "rollback_failed", dir);
+        }
         if (!move_retry(g_dir_neu + L"\\" + n, root + L"\\" + n, false)) {
-            move_retry(g_dir_alt + L"\\" + n, root + L"\\" + n, false);
-            undo_addons(done, root);
-            return apply_fail("swap", dir);
+            done.push_back(n);   // der alte Ordner liegt schon in .update-alt
+            bool ok = undo_addons(done, root);
+            return apply_fail(ok ? "swap" : "rollback_failed", dir);
         }
         done.push_back(n);
         log("[update] Add-on '" + name + "' aktualisiert");
@@ -699,15 +900,15 @@ int run_update_apply(const std::wstring& dir, DWORD host_pid) {
     fs::remove(g_exe + L".alt", ec);
     // eine laufende exe lässt sich umbenennen, aber nicht überschreiben: die alte wird zur .alt, die neue nimmt ihren Platz
     if (!move_retry(g_exe, g_exe + L".alt", false) || !move_retry(neu, g_exe, false)) {
-        move_retry(g_exe + L".alt", g_exe, true);
-        undo_addons(done, root);
-        return apply_fail("swap", dir);
+        bool exe_ok = !fs::exists(g_exe + L".alt", ec) || move_retry(g_exe + L".alt", g_exe, true);   // .alt gibt es nur, wenn die alte schon umbenannt war
+        bool ok = undo_addons(done, root) && exe_ok && fs::exists(g_exe, ec);
+        return apply_fail(ok ? "swap" : "rollback_failed", dir);
     }
     log("[update] exe ausgetauscht, Host wird neu gestartet");
 
     // 6. neu starten und auf den neuen Host warten
     write_run(g_target, "restarting", "");
-    bool started = restart_host(host_pid);
+    bool started = restart_host(host);
     bool up = started && wait_for([&] { Json r; return read_json(dfile(L"update-run.json"), r) && r.str("state") == "ok" && r.str("version") == g_target; }, ack_seconds,
                                   [&](int) { if (!data_dir_custom() && !host_running()) run_hidden(sys32(L"schtasks.exe") + L"/Run /TN " APP_NAME); });
     if (up) {
@@ -715,22 +916,25 @@ int run_update_apply(const std::wstring& dir, DWORD host_pid) {
         return 0;   // Aufräumen übernimmt der neue Host (diese Prozess-Datei ist noch die .alt)
     }
 
-    // 7. zurück
+    // 7. zurück: erst den neuen Host beenden (sonst startet er weiter Add-on-Prozesse), dann exe und Add-on-Ordner zurückstellen und alles prüfen
     log("[update] FEHLER: der neue Host meldet sich nicht binnen " + std::to_string(ack_seconds) + " s, die alte Fassung wird zurückgestellt");
     kill_image(g_exe);
     std::wstring bad = g_exe + L".fehler";
     fs::remove(bad, ec);
-    bool back_ok = move_retry(g_exe, bad, true) && move_retry(g_exe + L".alt", g_exe, true);
-    for (auto it = done.rbegin(); it != done.rend(); ++it) {
-        fs::remove_all(root + L"\\" + *it, ec);
-        move_retry(g_dir_alt + L"\\" + *it, root + L"\\" + *it, false);
+    bool exe_back = move_retry(g_exe, bad, true) && move_retry(g_exe + L".alt", g_exe, true);
+    if (!exe_back) log("[update] FEHLER: die alte exe ließ sich nicht zurückstellen");
+    bool addons_back = undo_addons(done, root);
+    if (!exe_back || !addons_back) {   // nicht aufräumen: .alt und .update-alt sind die einzigen Kopien der alten Fassung
+        log("[update] FEHLER: Das Zurückstellen ist unvollständig. Poltergeist.exe.alt und addons\\.update-alt bleiben liegen, nichts wird gelöscht (Wiederherstellung von Hand: core/README)");
+        write_run(g_target, "failed", "rollback_failed");
+        if (exe_back) restart_host(nullptr);
+        return 1;
     }
-    if (!back_ok) log("[update] FEHLER: die alte exe ließ sich nicht zurückstellen");
     write_run(g_target, "rolled_back", "no_ack");   // erst jetzt: der alte Host liest es beim Start, und niemand soll es vor dem Zurückstellen sehen
-    restart_host(0);
+    restart_host(nullptr);
     wait_for([] { return data_dir_custom() || host_running(); }, 30);
     fs::remove(bad, ec);
-    cleanup_leftovers(exe_dir());
+    cleanup_leftovers(exe_dir(), true);
     fs::remove_all(dir, ec);
     fs::remove(fs::path(dir).parent_path(), ec);
     return 1;

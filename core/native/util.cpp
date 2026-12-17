@@ -59,11 +59,15 @@ bool read_file(const std::wstring& path, std::string& out) {
     char buf[4096];
     DWORD n = 0;
     BOOL ok;
-    while ((ok = ReadFile(h, buf, sizeof buf, &n, nullptr)) && n && out.size() < (1 << 20)) out.append(buf, n);
-    DWORD err = ok ? 0 : GetLastError();
+    DWORD err = 0;
+    while ((ok = ReadFile(h, buf, sizeof buf, &n, nullptr)) && n) {
+        if (out.size() + n > (1 << 20)) { ok = FALSE; err = ERROR_FILE_TOO_LARGE; out.clear(); break; }   // größer als 1 MB: scheitern, nie still abschneiden
+        out.append(buf, n);
+    }
+    if (!ok && !err) err = GetLastError();
     CloseHandle(h);
     SetLastError(err);
-    return ok;
+    return ok != FALSE;
 }
 bool write_file(const std::wstring& path, const std::string& text) {
     std::wstring tmp = path + L".neu";

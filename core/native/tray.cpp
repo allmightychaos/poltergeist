@@ -165,6 +165,9 @@ static std::wstring reason(const std::string& m) {
     if (m == "no_update") return T(L"kein Update bekannt", L"no update known");
     if (m == "rate_limited") return T(L"zu schnell hintereinander", L"too many attempts in a row");
     if (m == "version") return T(L"Version nicht höher", L"version not higher");
+    if (m == "selftest") return T(L"Selbsttest der neuen Version fehlgeschlagen", L"self-test of the new version failed");
+    if (m == "interrupted") return T(L"unterbrochen", L"interrupted");
+    if (m == "host" || m == "swap") return T(L"Austausch nicht möglich", L"couldn\u2019t replace the files");
     return widen(m);
 }
 
@@ -199,6 +202,8 @@ static void check_update(bool first) {
         if (g_upd.rstate == "ok") notify(APP_NAME, T((L"Poltergeist wurde auf " + v + L" aktualisiert.").c_str(), (L"Poltergeist was updated to " + v + L".").c_str()), NIIF_INFO);
         else if (g_upd.rstate == "rolled_back") notify(APP_NAME, T(L"Update zurückgenommen: Die neue Version startete nicht, die alte läuft wieder.",
                                                                  L"Update rolled back: the new version did not start, the old one is running again."), NIIF_ERROR);
+        else if (g_upd.rmsg == "rollback_failed") notify(APP_NAME, T(L"Update fehlgeschlagen, und die alte Version ließ sich nicht vollständig zurückstellen. Anleitung: README, Abschnitt Updates.",
+                                                                  L"Update failed and the old version could not be fully restored. See the README, section Updates."), NIIF_ERROR);
         else notify(APP_NAME, T((L"Update fehlgeschlagen (" + reason(g_upd.rmsg) + L"). Die installierte Version bleibt.").c_str(),
                                (L"Update failed (" + reason(g_upd.rmsg) + L"). The installed version stays.").c_str()), NIIF_ERROR);
     }
@@ -210,11 +215,8 @@ static void open_uwatch() {
     g_uwatch = FindFirstChangeNotificationW((data_dir() + L"\\public").c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE);
     if (g_uwatch != INVALID_HANDLE_VALUE) check_update(true);
 }
-static void CALLBACK retry_uwatch(HWND w, UINT, UINT_PTR id, DWORD) {   // der Host legt den Ordner erst beim Start an
-    static int tries = 0;
-    open_uwatch();
-    if (g_uwatch != INVALID_HANDLE_VALUE || ++tries >= 20) KillTimer(w, id);
-}
+// public\ legt der Host erst beim Start an, und der Datenordner ist für Benutzer nicht lesbar (also nicht zu beobachten). Fehlt der Ordner beim Start des Trays,
+// wird es ohne Timer wieder versucht, sobald etwas geschieht: Menü geöffnet, Änderung im Add-on- oder Programmordner, erfolgreiche Anfrage an den Host.
 static void CALLBACK upd_settled(HWND w, UINT, UINT_PTR id, DWORD) { KillTimer(w, id); check_update(false); }
 
 // Hat sich die exe ersetzt (Update), startet sich das Tray mit derselben Befehlszeile neu
@@ -236,6 +238,7 @@ static void CALLBACK exe_changed(HWND w, UINT, UINT_PTR id, DWORD) {
 }
 
 static void show_menu(HWND w) {
+    open_uwatch();   // falls der Host inzwischen gestartet ist
     HMENU m = CreatePopupMenu();
     bool running = host_running();
     AppendMenuW(m, MF_GRAYED, ID_STATE, running ? T(APP_NAME L" läuft", APP_NAME L" is running") : T(APP_NAME L" läuft nicht", APP_NAME L" is not running"));
@@ -280,12 +283,14 @@ static void show_menu(HWND w) {
                         APP_NAME, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) start_stop(w);
         break;
     case ID_UPD_INSTALL:
+        open_uwatch();
         if (signal_host(L"UpdateInstall")) notify(APP_NAME, T(L"Das Update wird installiert. Das dauert etwa eine Minute.", L"Installing the update. This takes about a minute."), NIIF_INFO);
         else notify(APP_NAME, T(L"Das Update konnte nicht angefordert werden.", L"Couldn\u2019t request the update."), NIIF_ERROR);
         break;
     case ID_UPD_CHECK:
         g_manual = (long long)time(nullptr);
         if (!signal_host(L"UpdateCheck")) { g_manual = 0; notify(APP_NAME, T(L"Die Suche nach Updates konnte nicht gestartet werden.", L"Couldn\u2019t start checking for updates."), NIIF_ERROR); }
+        else open_uwatch();   // der Host läuft, also gibt es public
         break;
     case ID_START: elevated(w, exe_path().c_str(), L"--start"); break;
     default: if (id >= ID_SETUP) start_setup(w, addons[id - ID_SETUP]);
@@ -438,7 +443,6 @@ int run_tray(bool dev, bool open) {
     GetFileAttributesExW(g_exe.c_str(), GetFileExInfoStandard, &g_exe_attr);
     HANDLE ewatch = FindFirstChangeNotificationW(exe_dir().c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE);
     open_uwatch();
-    if (g_uwatch == INVALID_HANDLE_VALUE) SetTimer(w, 3, 30000, retry_uwatch);
     if (open) open_starts_host(dev);
     for (;;) {
         HANDLE hs[3];
@@ -450,12 +454,14 @@ int run_tray(bool dev, bool open) {
         DWORD r = MsgWaitForMultipleObjectsEx(n, hs, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (r < n) {
             if (which[r] == 0) {
+                open_uwatch();
                 SetTimer(w, 1, 1500, settled);
                 if (!FindNextChangeNotification(watch)) handles = 0;
             } else if (which[r] == 1) {
                 SetTimer(w, 2, 1000, upd_settled);
                 if (!FindNextChangeNotification(g_uwatch)) g_uwatch = INVALID_HANDLE_VALUE;
             } else {
+                open_uwatch();
                 SetTimer(w, 4, 3000, exe_changed);
                 if (!FindNextChangeNotification(ewatch)) ewatch = INVALID_HANDLE_VALUE;
             }

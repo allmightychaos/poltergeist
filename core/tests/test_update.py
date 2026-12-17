@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
+import winreg
 import zipfile
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,6 +36,8 @@ K.OpenEventW.restype = wintypes.HANDLE
 K.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
 K.SetEvent.argtypes = [wintypes.HANDLE]
 K.CloseHandle.argtypes = [wintypes.HANDLE]
+K.CreateEventW.restype = wintypes.HANDLE
+K.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
 K.OpenProcess.restype = wintypes.HANDLE
 K.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 P = ctypes.WinDLL("psapi", use_last_error=True)
@@ -84,7 +87,7 @@ def version_blob(v, filler=b""):   # keine gültige exe, aber mit der Versionsma
 class Server:
     """Gibt sich als GitHub aus: /repo/releases/latest, /repo/releases (Liste), /dl/<tag>/<Datei>."""
     def __init__(self):
-        self.releases, self.latest, self.delay, self.hits, self.replace = [], None, 0, [], {}
+        self.releases, self.latest, self.delay, self.hits, self.replace, self.upper = [], None, 0, [], {}, False
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -127,7 +130,8 @@ class Server:
 
     def release(self, r):
         return {"tag_name": r["tag"], "html_url": f"{self.base}/notes/{r['tag']}", "prerelease": r.get("pre", False), "draft": False,
-                "assets": [{"name": n, "browser_download_url": f"{self.base}/dl/{r['tag']}/{n}", "size": len(b)} for n, b in r["assets"].items()]}
+                "assets": [{"name": n, "browser_download_url": (lambda u: "HTTP" + u[4:] if self.upper else u)(f"{self.base}/dl/{r['tag']}/{n}"), "size": len(b)}
+                           for n, b in r["assets"].items()]}
 
     def add(self, tag, assets, pre=False, latest=True):
         r = {"tag": tag, "assets": dict(assets), "pre": pre}
@@ -146,7 +150,7 @@ def sign(files, keydir):
     d = Path(tempfile.mkdtemp(dir=WORK))
     for n, b in files.items():
         (d / n).write_bytes(b)
-    r = ps("-File", str(ROOT / "intern" / "sign-release.ps1"), "-Dir", str(d), "-KeyDir", str(keydir))
+    r = ps("-File", str(ROOT / "intern" / "sign-release.ps1"), "-Dir", str(d), "-KeyDir", str(keydir), "-TestModus")
     assert r.returncode == 0, r.stdout + r.stderr
     out = {**files, "SHA256SUMS": (d / "SHA256SUMS").read_bytes(), "SHA256SUMS.sig": (d / "SHA256SUMS.sig").read_bytes()}
     shutil.rmtree(d, ignore_errors=True)
@@ -166,18 +170,22 @@ class Update(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         WORK.mkdir(parents=True, exist_ok=True)
-        if not NEW_EXE.exists():
+        if not NEW_EXE.exists() or NEW_EXE.stat().st_mtime < EXE.stat().st_mtime:   # die zweite exe muss zum aktuellen Code gehören (Selbsttest, Austausch)
             r = ps("-File", str(ROOT / "core" / "build-native.ps1"), "-Out", str(NEW_EXE.parent), "-TestVersion", "0.7.1")
             assert NEW_EXE.exists(), r.stdout + r.stderr
         cls.fake = build_fake()
         cls.keydir, cls.pub = newkey("key-test")
         cls.otherdir, cls.otherpub = newkey("key-other")
         cls.new_exe = NEW_EXE.read_bytes()
+        cls.keydir3, cls.pub3 = newkey("key-third")
         cls.zip_new = make_zip("unlock", "NEU")
         files = {"Poltergeist-Setup.exe": cls.new_exe, "unlock.zip": cls.zip_new, "other.zip": make_zip("other", "ANDERES")}
         cls.good = sign(files, cls.keydir)
         cls.wrong_key = sign(files, cls.otherdir)
         cls.garbage = sign({**files, "Poltergeist-Setup.exe": version_blob("0.7.1")}, cls.keydir)
+        cls.big_exe = cls.new_exe + b"\0" * (3 << 19)   # eine echte, lauffähige exe über 1 MB (angehängte Nullen ändern nichts)
+        cls.big = sign({**files, "Poltergeist-Setup.exe": cls.big_exe}, cls.keydir)
+        cls.third_key = sign(files, cls.keydir3)
         cls.old_exe = EXE.read_bytes()
 
     def setUp(self):
@@ -421,18 +429,244 @@ class Update(unittest.TestCase):
         self.assertEqual(self.wait_result("failed", r["time"])["message"], "version")
         self.untouched()
 
+    def poll_status(self):
+        """Fragt /status alle 50 ms ab (wie Home Assistant bei Hochbetrieb): der Host startet dabei das status_command der Add-ons."""
+        stop, count = threading.Event(), [0]
+
+        def run():
+            while not stop.is_set():
+                try:
+                    self.req("GET", "/status")
+                    count[0] += 1
+                except (OSError, ValueError):
+                    pass
+                time.sleep(0.05)
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        self.addCleanup(lambda: (stop.set(), t.join(5)))
+        return count
+
     def test_rollback_wenn_der_neue_host_sich_nicht_meldet(self):
-        self.srv.add("v0.7.1", self.garbage)
-        self.start()
+        self.srv.add("v0.7.1", self.good)
+        self.start(update_test_no_ack=True)   # der neue Host läuft, meldet sich aber nicht
         self.assertTrue(self.wait_for(lambda: self.upd()["available"]))
+        polls = self.poll_status()
         self.assertEqual(self.req("POST", "/update/install")[0], 202)
         r = self.wait_result("rolled_back", seconds=60)
         self.assertEqual(r["message"], "no_ack")
         self.untouched()
+        self.assertGreater(polls[0], 20)
         self.assertEqual(self.req("GET", "/info")[1]["version"], "0.7.0")   # die alte Fassung läuft wieder
         self.assertFalse((self.inst / "Poltergeist.exe.fehler").exists())
         self.assertFalse((self.inst / "addons" / ".update-alt").exists())
         self.assertIn("alte Fassung wird zurückgestellt", self.log())
+        self.assertEqual(self.req("GET", "/status")[1]["plugins"]["unlock"]["farbe"], "blau")   # das Add-on läuft aus dem alten Ordner
+
+    def test_rollback_nicht_moeglich_behaelt_die_alte_fassung(self):
+        self.srv.add("v0.7.1", self.good)
+        self.start(update_test_no_ack=True)
+        self.assertTrue(self.wait_for(lambda: self.upd()["available"]))
+        held = []
+
+        def hold():   # hält die alte Datei im Add-on-Ordner nach dem Austausch fest: der neue Ordner lässt sich nicht entfernen
+            while not held:
+                try:
+                    p = self.inst / "addons" / "unlock" / "addon.json"
+                    if "NEU" in p.read_text():
+                        f = open(p, "rb")
+                        held.append(f)
+                except OSError:
+                    pass
+                time.sleep(0.02)
+        t = threading.Thread(target=hold, daemon=True)
+        t.start()
+        self.assertEqual(self.req("POST", "/update/install")[0], 202)
+        self.assertTrue(self.wait_for(lambda: self.data.joinpath("update-run.json").exists() and "rollback_failed" in self.data.joinpath("update-run.json").read_text(), 60), self.log())
+        self.assertTrue((self.inst / "addons" / ".update-alt" / "unlock").exists())   # die alte Fassung bleibt liegen
+        self.assertIn("ALT", (self.inst / "addons" / ".update-alt" / "unlock" / "addon.json").read_text())
+        self.assertTrue((self.inst / "Poltergeist.exe").exists())
+        self.assertIn("nichts wird gelöscht", self.log())
+        for f in held:
+            f.close()
+        held.append(None)   # beendet den Wächter
+        self.assertTrue(self.wait_for(lambda: self.upd() is not None, 40))
+        self.assertEqual(self.upd()["result"]["message"], "rollback_failed")
+        time.sleep(3)
+        self.assertTrue((self.inst / "addons" / ".update-alt" / "unlock").exists())   # auch ein Neustart des Hosts räumt das nicht weg
+
+    def test_selbsttest_der_exe(self):
+        r = subprocess.run([str(EXE), "--selftest"], creationflags=NOWIN, timeout=30)
+        self.assertEqual(r.returncode, 0)
+
+    def test_neue_exe_ohne_bestandenen_selbsttest_wird_nicht_eingesetzt(self):
+        self.srv.add("v0.7.1", self.garbage)   # trägt die richtige Version, ist aber kein Programm
+        self.start()
+        self.assertTrue(self.wait_for(lambda: self.upd()["available"]))
+        self.assertEqual(self.req("POST", "/update/install")[0], 202)
+        self.assertEqual(self.wait_result("failed")["message"], "selftest")
+        self.untouched()
+        self.assertEqual(self.req("GET", "/info")[1]["version"], "0.7.0")   # der alte Host wurde nie angefasst
+        self.assertFalse((self.inst / "addons" / ".update-alt").exists())
+
+    def test_waehrend_der_installation_keine_aktionen_und_keine_status_prozesse(self):
+        self.srv.delay = 4   # der Download des Zips dauert: so lange gilt "installing"
+        self.release_good()
+        self.assertEqual(self.req("GET", "/status")[1]["plugins"]["unlock"]["farbe"], "blau")   # merkt sich den letzten Wert
+        (self.inst / "addons" / "unlock" / "fake.exe").rename(self.inst / "addons" / "unlock" / "weg.exe")   # ein neuer Start liefe ins Leere
+        self.assertEqual(self.req("POST", "/update/install")[0], 202)
+        self.assertEqual(self.req("POST", "/unlock/echo"), (409, {"error": "updating"}))
+        s = self.req("GET", "/status")[1]
+        self.assertEqual(s["update"]["state"], "installing")
+        self.assertEqual(s["plugins"]["unlock"].get("farbe"), "blau")   # der letzte bekannte Wert, ohne Prozess
+        self.assertNotIn("error", s["plugins"]["unlock"])
+        self.assertTrue(self.wait_for(lambda: self.req("GET", "/info")[1]["version"] == "0.7.1", 45), self.log())
+        self.assertIn("Update läuft", self.log())
+
+    def test_absturz_im_tausch_wird_beim_start_zurueckgestellt(self):
+        addons = self.inst / "addons"
+        (addons / ".update-alt").mkdir()
+        shutil.move(str(addons / "unlock"), str(addons / ".update-alt" / "unlock"))   # wie nach einem Stromausfall zwischen den zwei Verschiebungen
+        (self.data / "updates" / "0.7.1").mkdir(parents=True)
+        (self.data / "updates" / "0.7.1" / "rest.bin").write_bytes(b"x")
+        (self.data / "update-run.json").write_text(json.dumps({"version": "0.7.1", "state": "running", "message": "", "time": int(time.time())}))
+        self.srv.add("v0.7.0", self.good)
+        self.start()
+        self.assertTrue(self.wait_for(lambda: (addons / "unlock" / "addon.json").exists(), 20), self.log())
+        self.assertIn("ALT", (addons / "unlock" / "addon.json").read_text())
+        r = self.wait_result("failed")
+        self.assertEqual(r["message"], "interrupted")
+        self.assertTrue(self.wait_for(lambda: not (addons / ".update-alt").exists() and not (self.data / "updates").exists(), 30), "Aufräumen läuft nicht wieder")
+        self.assertEqual(self.req("GET", "/status")[1]["plugins"]["unlock"]["farbe"], "blau")
+
+    def test_neuer_host_nach_absturz_im_stand_running_gilt_als_geklappt(self):
+        (self.data / "update-run.json").write_text(json.dumps({"version": "0.7.0", "state": "running", "message": "", "time": int(time.time())}))
+        self.srv.add("v0.7.0", self.good)
+        self.start()
+        self.assertEqual(self.wait_result("ok")["version"], "0.7.0")   # die laufende exe trägt schon die Zielversion
+
+    # ---------------------------------------------------------------- weitere Härtungen
+    def test_grosse_exe_ueber_1_mb_wird_eingesetzt(self):
+        self.assertGreater(len(self.big_exe), 1 << 20)
+        self.srv.add("v0.7.1", self.big)
+        self.start()
+        self.assertTrue(self.wait_for(lambda: self.upd()["available"]))
+        self.assertEqual(self.req("POST", "/update/install")[0], 202)
+        self.assertTrue(self.wait_for(lambda: self.req("GET", "/info")[1]["version"] == "0.7.1", 45), self.log())
+        self.assertEqual(self.exe.read_bytes(), self.big_exe)
+
+    def test_config_ueber_1_mb_wird_nicht_still_abgeschnitten(self):
+        (self.data / "config.json").write_text(json.dumps(self.cfg) + " " * (1 << 21))   # gültiges JSON, aber größer als read_file liest
+        p = subprocess.Popen([str(self.exe), "--host", "--data", str(self.data)], creationflags=NOWIN)
+        self.procs.append(p)
+        self.assertEqual(p.wait(15), 2)   # "config.json nicht lesbar" statt einer abgeschnittenen Fassung
+        self.assertIn("config.json nicht lesbar", self.log())
+
+    def test_beide_schluessel_gelten_ein_dritter_nicht(self):
+        self.cfg["update_pubkey2"] = self.otherpub   # zweiter Schlüssel: die Signatur von "key-other" gilt jetzt
+        self.srv.add("v0.7.1", self.wrong_key)
+        self.start()
+        self.assertTrue(self.wait_for(lambda: self.upd()["available"]))
+        self.assertEqual(self.req("POST", "/update/install")[0], 202)
+        self.assertTrue(self.wait_for(lambda: self.req("GET", "/info")[1]["version"] == "0.7.1", 45), self.log())
+        self.assertEqual(self.wait_result("ok")["version"], "0.7.1")
+
+    def test_erster_schluessel_gilt_weiter_und_ein_dritter_wird_abgelehnt(self):
+        self.cfg["update_pubkey2"] = self.otherpub
+        self.srv.add("v0.7.1", self.third_key)
+        self.start()
+        self.assertTrue(self.wait_for(lambda: self.upd()["available"]))
+        self.assertEqual(self.req("POST", "/update/install")[0], 202)
+        self.assertEqual(self.wait_result("failed")["message"], "signature")
+        self.untouched()
+
+    def test_download_adressen_ohne_gross_und_kleinschreibung(self):
+        self.srv.upper = True   # "HTTP://127.0.0.1:…" statt "http://…"
+        self.srv.add("v0.7.1", self.good)
+        self.start()
+        self.assertTrue(self.wait_for(lambda: self.upd()["available"]), self.log())
+
+    def test_ereignis_abweisungen_werden_gedrosselt(self):
+        self.srv.add("v0.7.0", self.good)
+        self.start()
+        self.assertTrue(self.wait_for(lambda: self.upd()["checked"] > 0))
+        self.event("UpdateInstall")
+        self.assertTrue(self.wait_for(lambda: self.log().count("Installation abgewiesen") == 1), self.log())
+        for _ in range(5):
+            self.event("UpdateInstall")
+            time.sleep(0.3)
+        self.assertEqual(self.log().count("Installation abgewiesen"), 1)   # der Rest wird still verworfen
+
+    def test_ereignis_vom_eigenen_benutzer_vorab_angelegt_wird_benutzt(self):
+        h = K.CreateEventW(None, False, False, f"Global\\Poltergeist.UpdateInstall.{data_tag(self.data)}")
+        self.assertTrue(h)
+        self.addCleanup(K.CloseHandle, h)
+        self.srv.add("v0.7.0", self.good)
+        self.start()
+        self.assertTrue(self.wait_for(lambda: self.upd()["checked"] > 0))
+        K.SetEvent(h)
+        self.assertTrue(self.wait_for(lambda: "Installation abgewiesen" in self.log()), self.log())   # der Host wartet auf genau dieses Ereignis
+
+    def test_vorab_angelegtes_ereignis_eines_fremden_besitzers_wird_nicht_benutzt(self):
+        if ctypes.windll.shell32.IsUserAnAdmin():
+            self.skipTest("mit erhöhten Rechten gehört das Ereignis den Administratoren, ein Fremder lässt sich nicht nachstellen")
+        h = K.CreateEventW(None, False, False, f"Global\\Poltergeist.UpdateInstall.{data_tag(self.data)}")
+        self.assertTrue(h)
+        self.addCleanup(K.CloseHandle, h)
+        self.srv.add("v0.7.0", self.good)
+        self.start(update_strict_owner=True)   # nur Tests: auch der eigene Besitzer gilt als fremd
+        self.assertTrue(self.wait_for(lambda: "gehört weder SYSTEM noch den Administratoren" in self.log()), self.log())
+        K.SetEvent(h)
+        time.sleep(1.5)
+        self.assertNotIn("Installation abgewiesen", self.log())
+
+    def helper(self, folder, pid, start):
+        return subprocess.run([str(self.exe), "--update-apply", str(folder), str(pid), str(start), "--data", str(self.data)], creationflags=NOWIN, timeout=60).returncode
+
+    def test_apply_beendet_nur_den_geprueften_host(self):
+        self.release_good()
+        folder = self.data / "updates" / "0.7.1"
+        folder.mkdir(parents=True)
+        self.assertEqual(self.helper(folder, self.host.pid, 1), 1)   # falsche Startzeit: die PID gehört nicht (mehr) dem Host
+        self.assertEqual(json.loads((self.data / "update-run.json").read_text())["message"], "host")
+        self.assertEqual(self.req("GET", "/info")[1]["version"], "0.7.0")   # der Host lebt noch
+        self.untouched()
+
+    def test_apply_loescht_nichts_ausserhalb_von_updates_und_ohne_lesbare_config(self):
+        self.release_good()
+        fremd = self.dir / "fremd" / "0.7.1"
+        fremd.mkdir(parents=True)
+        (fremd / "wichtig.txt").write_text("x")
+        self.assertEqual(self.helper(fremd, self.host.pid, 1), 1)
+        self.assertTrue((fremd / "wichtig.txt").exists())
+        self.assertIn("liegt nicht in", self.log())
+        folder = self.data / "updates" / "0.7.1"
+        folder.mkdir(parents=True)
+        (folder / "wichtig.txt").write_text("x")
+        good_cfg = (self.data / "config.json").read_text()
+        (self.data / "config.json").write_text("{kaputt")
+        self.assertEqual(self.helper(folder, self.host.pid, 1), 1)
+        (self.data / "config.json").write_text(good_cfg)
+        self.assertTrue((folder / "wichtig.txt").exists())   # nichts gelöscht
+        self.assertIn("config.json nicht lesbar, nichts verändert", self.log())
+        self.untouched()
+
+    def test_uninstall_eintrag_bekommt_die_neue_version(self):
+        key = rf"Software\Poltergeist-Test\{data_tag(self.data)}"
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:   # ein Testschlüssel, nie die echte Registry
+            winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, "0.7.0")
+        self.addCleanup(lambda: winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key))
+        self.release_good()
+        self.assertEqual(self.req("POST", "/update/install")[0], 202)
+        self.assertTrue(self.wait_for(lambda: self.req("GET", "/info")[1]["version"] == "0.7.1", 45), self.log())
+        self.wait_result("ok")
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            self.assertEqual(winreg.QueryValueEx(k, "DisplayVersion")[0], "0.7.1")
+
+    def test_hilfsprozess_meldet_ob_er_aus_dem_job_ausgebrochen_ist(self):
+        self.release_good()
+        self.assertEqual(self.req("POST", "/update/install")[0], 202)
+        self.assertTrue(self.wait_for(lambda: self.req("GET", "/info")[1]["version"] == "0.7.1", 45), self.log())
+        self.assertRegex(self.log(), "Hilfsprozess (ist aus dem Job ausgebrochen|läuft trotz Ausbrechen noch in einem Job|konnte nicht aus dem Job ausbrechen)")
 
     # ---------------------------------------------------------------- Tray
     def test_tray_meldet_einmal_installiert_ueber_das_ereignis_und_startet_neu(self):
@@ -458,6 +692,127 @@ class Update(unittest.TestCase):
         self.event("UpdateInstall")
         self.assertTrue(self.wait_for(lambda: self.upd().get("result", {}).get("message") == "no_update"), self.log())
         self.untouched()
+
+    def test_tray_beobachtet_public_auch_wenn_der_host_erst_spaeter_startet(self):
+        self.srv.add("v0.7.1", self.good)
+        tray = subprocess.Popen([str(self.exe), "--tray", "--data", str(self.data)], creationflags=NOWIN)   # public\ gibt es noch nicht
+        self.procs.append(tray)
+        f = self.data / "tray.log"
+        text = lambda: f.read_text(encoding="utf-8") if f.exists() else ""
+        time.sleep(1.5)
+        self.start()
+        self.assertTrue(self.wait_for(lambda: self.upd()["available"]), self.log())
+        (self.inst / "addons" / "neu.txt").write_text("x")   # irgendeine Änderung im Add-on-Ordner weckt das Tray: es setzt die Beobachtung neu an
+        self.assertTrue(self.wait_for(lambda: "Update verfügbar: Poltergeist 0.7.1 ist verfügbar" in text(), 15), text())
+
+class KeyTools(unittest.TestCase):
+    """intern/protect-update-key.ps1 und die Prüfungen von intern/sign-release.ps1: nur mit Testschlüsseln und Testpasswort in einem Scratch-Ordner.
+    Das Passwort per Parameter gibt es nur mit -TestModus; der echte Schlüssel wird nie berührt."""
+    PW = "test-passwort-123"
+
+    @classmethod
+    def setUpClass(cls):
+        WORK.mkdir(parents=True, exist_ok=True)
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(dir=WORK))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.key, self.pub = newkey("key-tools-a")
+        self.key2, self.pub2 = newkey("key-tools-b")
+
+    def run_ps(self, script, *args, ok=True):
+        r = ps("-File", str(ROOT / "intern" / script), *args)
+        if ok:
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        else:
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+        return r.stdout + r.stderr
+
+    def test_verschluesseln_loescht_erst_nach_der_gegenprobe_und_signieren_fragt_das_passwort(self):
+        blob = (self.key / "private.blob").read_bytes()
+        self.run_ps("protect-update-key.ps1", "-Dir", str(self.key), "-TestModus", "-TestPassword", self.PW)
+        self.assertFalse((self.key / "private.blob").exists())
+        enc = (self.key / "private.blob.enc").read_bytes()
+        self.assertTrue(enc.startswith(b"PGKEY1"))
+        self.assertNotIn(blob[8:40], enc)   # nichts vom Schlüssel im Klartext
+        rel = self.dir / "rel"
+        rel.mkdir()
+        (rel / "Poltergeist-Setup.exe").write_bytes(b"MZ")
+        self.run_ps("sign-release.ps1", "-Dir", str(rel), "-KeyDir", str(self.key), "-TestModus", "-TestPassword", self.PW)
+        self.assertEqual(len((rel / "SHA256SUMS.sig").read_bytes()), 64)
+        out = self.run_ps("sign-release.ps1", "-Dir", str(rel), "-KeyDir", str(self.key), "-TestModus", "-TestPassword", "falsch-falsch-falsch", ok=False)
+        self.assertIn("Falsches Passwort", out)
+        self.run_ps("protect-update-key.ps1", "-Dir", str(self.key), "-TestModus", "-TestPassword", self.PW, ok=False)   # nichts überschreiben
+
+    def test_passwort_per_parameter_nur_im_testmodus(self):
+        self.assertIn("nur mit -TestModus", self.run_ps("protect-update-key.ps1", "-Dir", str(self.key), "-TestPassword", self.PW, ok=False))
+        self.assertTrue((self.key / "private.blob").exists())   # nichts geändert
+        self.assertIn("nur mit -TestModus", self.run_ps("sign-release.ps1", "-Dir", str(self.dir), "-KeyDir", str(self.key), "-TestPassword", self.PW, ok=False))
+
+    def release_dir(self, exe, version="0.7.0", pubs=None):
+        """Ein Scratch-'Repo' mit intern\\, core\\native\\version.h und update.cpp (mit den Test-Schlüsseln), damit die Prüfungen sich testen lassen."""
+        repo = self.dir / "repo"
+        shutil.rmtree(repo, ignore_errors=True)
+        shutil.copytree(ROOT / "intern", repo / "intern", ignore=shutil.ignore_patterns("__pycache__"))
+        (repo / "core" / "native").mkdir(parents=True)
+        (repo / "core" / "native" / "version.h").write_text(f'#define APP_VERSION "{version}"\n')
+        a, b = pubs or (self.pub, self.pub2)
+        (repo / "core" / "native" / "update.cpp").write_text(f'static const char PUBKEY_HEX[] = "{a}";\nstatic const char PUBKEY2_HEX[] = "{b}";\n')
+        rel = self.dir / "rel"
+        shutil.rmtree(rel, ignore_errors=True)
+        rel.mkdir()
+        (rel / "Poltergeist-Setup.exe").write_bytes(exe)
+        return repo, rel
+
+    def sign(self, repo, rel, tag, ok=True, key=None):
+        r = ps("-File", str(repo / "intern" / "sign-release.ps1"), "-Dir", str(rel), "-Tag", tag, "-KeyDir", str(key or self.key))
+        if ok:
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        else:
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+        return r.stdout + r.stderr
+
+    def exe_with(self, version, *keys):
+        return b"MZ" + b"".join(k.encode() + b"\0" for k in keys) + b"\x01PGVER\x02" + version.encode() + b"\x00" + b"\x01PGVER\x02" + b"\0"
+
+    def test_signieren_prueft_tag_version_und_schluessel(self):
+        good = self.exe_with("0.7.0", self.pub, self.pub2)
+        repo, rel = self.release_dir(good)
+        self.assertIn("Pruefung ok", self.sign(repo, rel, "v0.7.0"))
+        self.assertTrue((rel / "SHA256SUMS.sig").exists())
+        for f in ("SHA256SUMS", "SHA256SUMS.sig"):
+            (rel / f).unlink()
+        self.assertIn("der Tag ist v0.7.1", self.sign(repo, rel, "v0.7.1", ok=False))
+        self.assertFalse((rel / "SHA256SUMS").exists())   # nichts signiert
+        self.assertIn("-Tag fehlt", self.sign(repo, rel, "", ok=False))   # ohne Tag nie
+
+    def test_signieren_lehnt_eine_test_exe_ab(self):
+        repo, rel = self.release_dir(self.exe_with("0.7.1", self.pub, self.pub2), version="0.7.0")   # gebaut mit -TestVersion 0.7.1
+        out = self.sign(repo, rel, "v0.7.1", ok=False)
+        self.assertIn("version.h", out)
+        self.assertFalse((rel / "SHA256SUMS.sig").exists())
+
+    def test_signieren_lehnt_falschen_oeffentlichen_schluessel_ab(self):
+        repo, rel = self.release_dir(self.exe_with("0.7.0", self.pub, self.pub2), pubs=(self.pub2, self.pub2))   # update.cpp kennt den Schlüssel von key-tools-a nicht
+        self.assertIn("steht in update.cpp weder als PUBKEY_HEX", self.sign(repo, rel, "v0.7.0", ok=False))
+        repo, rel = self.release_dir(self.exe_with("0.7.0", self.pub), pubs=(self.pub, self.pub2))   # die exe enthält den zweiten Schlüssel nicht
+        self.assertIn("steht nicht in der exe", self.sign(repo, rel, "v0.7.0", ok=False))
+
+    def test_signieren_mit_dem_zweiten_schluessel_ist_moeglich(self):
+        repo, rel = self.release_dir(self.exe_with("0.7.0", self.pub, self.pub2))
+        self.sign(repo, rel, "v0.7.0", key=self.key2)
+        self.assertEqual(len((rel / "SHA256SUMS.sig").read_bytes()), 64)
+
+    def test_die_echte_test_exe_wird_vom_echten_skript_abgelehnt(self):
+        """Gegen das echte Repo: die mit -TestVersion gebaute exe (0.7.1) passt nicht zu version.h (0.7.0). Die Prüfung bricht ab, bevor ein Schlüssel gelesen wird."""
+        if not NEW_EXE.exists():
+            self.skipTest("0.7.1-Testexe nicht gebaut")
+        rel = self.dir / "rel"
+        rel.mkdir()
+        shutil.copy(NEW_EXE, rel / "Poltergeist-Setup.exe")
+        out = self.run_ps("sign-release.ps1", "-Dir", str(rel), "-Tag", "v0.7.1", "-KeyDir", str(self.key), ok=False)
+        self.assertIn("version.h", out)
+        self.assertFalse((rel / "SHA256SUMS.sig").exists())
 
 
 if __name__ == "__main__":

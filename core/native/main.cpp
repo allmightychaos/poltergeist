@@ -5,7 +5,8 @@
 //                           mit --data nur wie --tray und ohne Abfrage (Absicht im tray.log)
 //   --install IP, --uninstall   (Adminrechte)
 //   --host [--data ORDNER]  HTTP-Server und Add-ons, läuft als SYSTEM (Aufgabe "beim Systemstart")
-//   --update-check, --update-apply ORDNER PID   Hilfsprozesse des Hosts (Auto-Update, update.cpp)
+//   --update-check, --update-apply ORDNER PID STARTZEIT   Hilfsprozesse des Hosts (Auto-Update, update.cpp)
+//   --selftest              die neue exe prüft sich selbst (Auto-Update, vor dem Austausch), kein Fenster
 //   --stop, --start         Aufgabe samt Host beenden bzw. starten (Adminrechte, aus dem Tray)
 //   --add                   Dateiauswahl, kopiert Add-ons in den Add-on-Ordner (Adminrechte)
 //   --settings [--data ORDNER]  Einstellungsfenster (Adminrechte)
@@ -32,7 +33,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (a[0] == L"--start") return start_app();
     if (a[0] == L"--host") return run_host();
     if (a[0] == L"--update-check") return run_update_check();
-    if (a[0] == L"--update-apply" && a.size() > 2) return run_update_apply(a[1], (DWORD)wcstoul(a[2].c_str(), nullptr, 10));
+    if (a[0] == L"--update-apply" && a.size() > 3) return run_update_apply(a[1], (DWORD)wcstoul(a[2].c_str(), nullptr, 10), wcstoull(a[3].c_str(), nullptr, 10));
+    if (a[0] == L"--selftest") return run_selftest();
     if (a[0] == L"--settings") return run_settings();
     if (a[0] == L"--add") return add_addons_dialog();
     if (a[0] == L"--setup" && a.size() > 1) return setup_addon(narrow(a[1]));

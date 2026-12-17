@@ -6,6 +6,7 @@
 //   POST /subscribe          {"webhook_id": "<64 Hex>", "port": 8123} -> {"status": "subscribed"}; Ziel ist die IP der Anfrage (notify.cpp)
 //   GET  /challenge           {"nonce": ".."}  einmalig, nonce_ttl Sekunden gültig, eine neue ersetzt die alte
 //   POST /update/install     startet die Installation des geprüften Updates: 202 started, 404 no_update, 409 busy, 429 (update.cpp)
+//                             Während der Installation antworten Aktionen 409 {"error":"updating"} und /status startet kein status_command (letzter Wert)
 //   POST /<add-on>/<aktion>   Antwort des Add-ons; bei run_as "user" sofort 202 started / 200 busy
 // Challenge-Antwort im Body: {"response": sha256(secret + nonce) als Hex}
 #include "app.h"
@@ -30,6 +31,7 @@ static ULONGLONG g_nonce_until = 0;
 static std::map<std::string, ULONGLONG> g_last;   // "add-on/aktion" -> letzter Versuch
 static std::set<std::string> g_busy;              // laufende Benutzer-Aktionen
 static std::atomic<int> g_active;                 // laufende Aktionen als SYSTEM
+static std::map<std::string, Json> g_status_cache;   // letzte gute Antwort von "<exe> status" je Add-on (für die Dauer eines Updates)
 bool actions_running() { Guard l(g_lock); return g_active > 0 || !g_busy.empty(); }
 
 static std::string hex(const unsigned char* p, size_t n) {
@@ -240,8 +242,16 @@ static Reply status(const std::vector<Addon>& addons, const std::string& ip) {
                 info[st->k[i]] = std::any_of(running.begin(), running.end(), [&](const std::wstring& n) { return !_wcsicmp(n.c_str(), exe.c_str()); });
             }
         if (enabled && a.manifest.flag("status_command", false)) {   // "<exe> status" liefert weitere Felder (ein ausgeschaltetes Add-on startet nicht)
-            Reply s = run_system(a, "status", vars, 5000);
-            for (size_t i = 0; i < s.body.k.size(); i++) info[s.body.k[i]] = s.body.a[i];
+            if (update_installing()) {   // während eines Updates wird der Add-on-Ordner getauscht: kein Prozess daraus, es gilt der letzte bekannte Wert
+                Guard l(g_lock);
+                auto old = g_status_cache.find(a.name);
+                if (old != g_status_cache.end())
+                    for (size_t i = 0; i < old->second.k.size(); i++) info[old->second.k[i]] = old->second.a[i];
+            } else {
+                Reply s = run_system(a, "status", vars, 5000);
+                for (size_t i = 0; i < s.body.k.size(); i++) info[s.body.k[i]] = s.body.a[i];
+                if (s.code == 200) { Guard l(g_lock); g_status_cache[a.name] = s.body; }
+            }
         }
         plugins[a.name] = info;
     }
@@ -318,6 +328,10 @@ static Reply action(const Addon& a, const std::string& name, const Json& body, c
     Vars vars;
     {
         Guard l(g_lock);
+        if (update_installing()) {   // Prüfung und Zählen unter derselben Sperre wie actions_running(): so startet nach dem Beginn eines Updates keine Aktion mehr
+            log(ip + " " + key + " abgewiesen: Update läuft");
+            return error(409, "updating");
+        }
         if (!g_cfg["plugins"][a.name].flag("enabled", false)) {
             log(ip + " " + key + " abgewiesen: Add-on ist aus (enabled=false)");
             return error(403, "disabled");
@@ -340,11 +354,11 @@ static Reply action(const Addon& a, const std::string& name, const Json& body, c
             }
         }
         if (user && !g_busy.insert(key).second) return state(200, "busy");
+        if (!user) g_active++;
         vars = make_vars(a, &body);
     }
     log(ip + " " + key);
     if (!user) {
-        g_active++;
         Reply r = run_system(a, name, vars, 10000);
         g_active--;
         return r;
