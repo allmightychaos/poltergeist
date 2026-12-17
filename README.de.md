@@ -35,7 +35,7 @@ Den PC einschalten muss weiterhin Home Assistant (Wake-on-LAN oder Steckdose).
 4. Nur für `unlock`: Tray-Symbol → **"Entsperren: PIN hinterlegen…"**. Die echte PIN tippst du selbst an deinem PC ein.
 5. Tray-Symbol → **"Verbindungscode kopieren"** und in der [Home-Assistant-Integration](https://github.com/allmightychaos/poltergeist-ha) einfügen.
 
-Einstellungen (HA-Adresse, Add-ons ein/aus): Tray-Symbol → "Einstellungen…". Zum Aktualisieren das neue Setup öffnen, die HA-Adresse bleibt erhalten.
+Einstellungen (HA-Adresse, Add-ons ein/aus): Tray-Symbol → "Einstellungen…". Poltergeist prüft einmal am Tag, ob es eine neue Version gibt, und meldet sie im Tray und in Home Assistant; installiert wird nur auf Klick auf "Update installieren" (Releases sind signiert, eine unsignierte oder ältere Datei wird nie installiert). Du kannst auch das neue Setup öffnen, die HA-Adresse bleibt erhalten.
 
 ## Add-ons
 

@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.7.0 – in Arbeit
+
+- **Auto-Updates, nur auf Klick** (Konzept und Begründungen: `docs/AUTO-UPDATE.md`). Der Host startet 10 min nach dem Start, dann alle 24 h und auf Anforderung (Tray "Nach Updates suchen") den Hilfsprozess `--update-check`, der als einziger WinHTTP lädt (verzögert; Host-RAM unverändert) und `releases/latest` von `allmightychaos/poltergeist` abfragt (Vorabversionen nur mit `update_channel: "pre"`). Ergebnis: `update-check.json` im Datenordner und `public\update.json` für das Tray (einziger Teil des Datenordners, den Benutzer lesen dürfen).
+- Melden: Tray-Benachrichtigung einmal je Version, Menüpunkte "Update auf X installieren" und "Nach Updates suchen" (deutsch/englisch), `update` in `/status` und `/info`. Das Tray startet sich selbst neu, wenn sich seine exe geändert hat.
+- Installieren auf Klick: Tray über zwei benannte Ereignisse (nur Setzen für angemeldete Benutzer, ohne UAC), HA über neues `POST /update/install` (Token; 202 sofort, 404 `no_update`, 409 `busy`, 429). Der Hilfsprozess `--update-apply` lädt, prüft, tauscht Add-ons (je Ordner atomar) und exe aus, startet den Host neu und stellt die alte Fassung zurück, wenn sich der neue nicht binnen 60 s meldet. Es gibt bewusst kein `update_auto`.
+- Echtheit: `SHA256SUMS` und `SHA256SUMS.sig` (ECDSA P-256, bcrypt) in jedem Release, öffentlicher Schlüssel in der exe; Prüfung nach dem Download und vor dem Entpacken (Zip währenddessen festgehalten); Größenlimits (exe 5 MB, Zip 200 MB); nur höhere Version, die exe muss die Version des Releases tragen; nur installierte Add-ons.
+- Werkzeuge in `intern/`: `new-update-key.ps1` (Schlüsselpaar), `sign-release.ps1` (SHA256SUMS und Signatur). Nur mit `--data` (Tests) gelten `update_url`, `update_pubkey`, `update_check_delay`, `update_check_interval`, `update_ack_seconds`; `build-native.ps1 -TestVersion` baut eine Test-exe mit anderer Version.
+- Version 0.7.0, neue Tests `core/tests/test_update.py`. HA-Integration 0.7.0: siehe `ha/CHANGELOG.md`.
+
 ## 0.6.1 – in Arbeit
 
 - Aufgeräumt: alte Namen und Dateien aus der Zeit vor Poltergeist entfernt, gw2-Paket heißt `poltergeist_gw2`.

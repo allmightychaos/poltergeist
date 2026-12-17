@@ -35,7 +35,7 @@ Powering the PC on stays the job of Home Assistant (Wake-on-LAN or a smart plug)
 4. Only for `unlock`: tray icon → **"Unlock: Set PIN…"**. Real PINs are typed by you on your PC, nobody else sees them.
 5. Tray icon → **"Copy connection code"** and paste it into the [Home Assistant integration](https://github.com/allmightychaos/poltergeist-ha).
 
-Settings (HA address, add-ons on or off): tray icon → "Settings…". To update, run the new setup again, the HA address is kept.
+Settings (HA address, add-ons on or off): tray icon → "Settings…". Poltergeist checks for new versions once a day and tells you in the tray and in Home Assistant; it installs only when you click "Install update" (releases are signed, an unsigned or older file is never installed). You can also run the new setup again, the HA address is kept.
 
 ## Add-ons
 
