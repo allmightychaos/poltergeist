@@ -53,7 +53,8 @@ static void open_config() {   // direkt starten: ShellExecute fragt die Dateizuo
     CloseHandle(pi.hProcess);
 }
 static void broken(HWND w) {   // die Datei wird nie überschrieben
-    if (MessageBoxW(w, L"Die Einstellungsdatei ist beschädigt oder nicht lesbar. Es wurde nichts verändert.\n\nSoll die Datei zum Reparieren geöffnet werden?",
+    if (MessageBoxW(w, T(L"Die Einstellungsdatei ist beschädigt oder nicht lesbar. Es wurde nichts verändert.\n\nSoll die Datei zum Reparieren geöffnet werden?",
+                         L"The settings file is damaged or can\u2019t be read. Nothing was changed.\n\nOpen the file to repair it?"),
                     APP_NAME, MB_YESNO | MB_ICONERROR) == IDYES) open_config();
 }
 
@@ -85,10 +86,10 @@ static std::wstring num_text(double v) {
     return b;
 }
 static std::wstring num_hint(const Field& f) {
-    std::wstring s = f.decimal ? L"eine Zahl" : L"eine ganze Zahl";
-    if (f.has_min && f.has_max) s += L" von " + num_text(f.lo) + L" bis " + num_text(f.hi);
-    else if (f.has_min) s += L" ab " + num_text(f.lo);
-    else if (f.has_max) s += L" bis " + num_text(f.hi);
+    std::wstring s = f.decimal ? T(L"eine Zahl", L"a number") : T(L"eine ganze Zahl", L"a whole number");
+    if (f.has_min && f.has_max) s += T(L" von ", L" from ") + num_text(f.lo) + T(L" bis ", L" to ") + num_text(f.hi);
+    else if (f.has_min) s += T(L" ab ", L" of at least ") + num_text(f.lo);
+    else if (f.has_max) s += T(L" bis ", L" of at most ") + num_text(f.hi);
     return s;
 }
 
@@ -97,21 +98,21 @@ static bool exists(const std::wstring& path) { return GetFileAttributesW(path.c_
 
 static int build(const std::vector<Addon>& addons, const Json& cfg) {
     int y = 20;
-    add(g_page, L"STATIC", L"Einstellungen", SS_NOPREFIX, 24, y, 472, 32, 0, g_big);
+    add(g_page, L"STATIC", T(L"Einstellungen", L"Settings"), SS_NOPREFIX, 24, y, 472, 32, 0, g_big);
     y += 48;
     add(g_page, L"STATIC", L"Home Assistant", SS_NOPREFIX, 24, y, 472, 22, 0, g_bold);
     y += 28;
-    add(g_page, L"STATIC", IP_LABEL, SS_NOPREFIX, 24, y, 472, 22, 0, g_font);
+    add(g_page, L"STATIC", ip_label(), SS_NOPREFIX, 24, y, 472, 22, 0, g_font);
     y += 24;
     std::wstring ip = widen(cfg.str("ha_ip"));
     HWND e = add(g_page, L"EDIT", ip.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 24, y, 200, 28, ID_IP, g_font);
-    SendMessageW(e, EM_SETCUEBANNER, TRUE, (LPARAM)IP_CUE);
-    g_fields.push_back({ "", "ha_ip", IP_LABEL, ip, Json::Str, e, false, false, false, 0, 0 });
+    SendMessageW(e, EM_SETCUEBANNER, TRUE, (LPARAM)ip_cue());
+    g_fields.push_back({ "", "ha_ip", ip_label(), ip, Json::Str, e, false, false, false, 0, 0 });
     y += 52;
     add(g_page, L"STATIC", L"Add-ons", SS_NOPREFIX, 24, y, 472, 22, 0, g_bold);
     y += 28;
     if (addons.empty()) {
-        add(g_page, L"STATIC", L"Keine Add-ons installiert. Über das Tray-Symbol („Add-on hinzufügen…“) kommen welche dazu.", SS_NOPREFIX, 24, y, 472, 44, 0, g_font);
+        add(g_page, L"STATIC", T(L"Keine Add-ons installiert. Über das Tray-Symbol („Add-on hinzufügen…“) kommen welche dazu.", L"No add-ons installed. Add some from the tray icon (\u201cAdd add-on\u2026\u201d)."), SS_NOPREFIX, 24, y, 472, 44, 0, g_font);
         y += 44;
     }
     for (size_t i = 0; i < addons.size(); i++) {
@@ -122,10 +123,10 @@ static int build(const std::vector<Addon>& addons, const Json& cfg) {
         if (!def) def = &none;
         if (!plug) continue;
         int base = ID_ADDON + 100 * (int)i;
-        std::wstring title = widen(a.manifest.str("title", a.name));
+        std::wstring title = mtext(a.manifest, "title", a.name);
         std::string sf = a.manifest.str("setup_file");   // eingerichtet? Dann gibt es diese Datei (Pfad aus der Config, sonst Standard)
         bool todo = !a.manifest.str("setup").empty() && !sf.empty() && !exists(widen(plug->str(sf, def->str(sf))));
-        if (todo) title += L" (erst über das Tray einrichten)";
+        if (todo) title += T(L" (erst über das Tray einrichten)", L" (set up from the tray icon first)");
         bool on = plug->flag("enabled", false);
         HWND c = add(g_page, L"BUTTON", title.c_str(), WS_TABSTOP | BS_AUTOCHECKBOX, 24, y, 472, 24, base, g_font);
         SendMessageW(c, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -141,7 +142,7 @@ static int build(const std::vector<Addon>& addons, const Json& cfg) {
             if (!dv || dv->type == Json::Null || dv->type == Json::Arr || dv->type == Json::Obj) continue;
             const Json* cur = plug->find(key);
             if (!cur || cur->type != dv->type) cur = dv;
-            std::wstring label = widen(s.str("label", key)), first = cur->type == Json::Bool ? (cur->b ? L"1" : L"0") : widen(cur->s);
+            std::wstring label = mtext(s, "label", key), first = cur->type == Json::Bool ? (cur->b ? L"1" : L"0") : widen(cur->s);
             int id = base + 1 + j++;
             Field f = { a.name, key, label, first, dv->type, nullptr, false, false, false, 0, 0 };
             if (dv->type == Json::Bool) {
@@ -161,7 +162,7 @@ static int build(const std::vector<Addon>& addons, const Json& cfg) {
                 add(g_page, L"STATIC", label.c_str(), SS_NOPREFIX, 48, y, 448, 22, 0, g_font);
                 y += 22;
                 f.ctl = add(g_page, L"EDIT", first.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 48, y, file ? 328 : 448, 28, id, g_font);
-                if (file) add(g_page, L"BUTTON", L"Durchsuchen…", WS_TABSTOP, 384, y, 112, 28, id + 50, g_font);
+                if (file) add(g_page, L"BUTTON", T(L"Durchsuchen…", L"Browse…"), WS_TABSTOP, 384, y, 112, 28, id + 50, g_font);
                 y += 36;
             }
             g_fields.push_back(f);
@@ -244,8 +245,8 @@ static void save(HWND w) {
         std::wstring v = value(f);
         if (v == f.first) continue;   // ein alter, von Hand gesetzter Wert außerhalb der Grenzen soll das Speichern nicht blockieren
         changed[i] = any = true;
-        if (f.addon.empty() && !valid_ip(v)) return bad_input(w, IP_ERROR, f.ctl);
-        if (f.kind == Json::Num && !parse_num(f, v, nums[i])) return bad_input(w, L"„" + f.label + L"“: Bitte " + num_hint(f) + L" eingeben.", f.ctl);
+        if (f.addon.empty() && !valid_ip(v)) return bad_input(w, ip_error(), f.ctl);
+        if (f.kind == Json::Num && !parse_num(f, v, nums[i])) return bad_input(w, T(L"„", L"\u201c") + f.label + T(L"“: Bitte ", L"\u201d: Please enter ") + num_hint(f) + T(L" eingeben.", L"."), f.ctl);
     }
     auto addons = scan_addons();
     Json c;   // frisch lesen: Host und Einrichten haben seit dem Öffnen evtl. selbst geschrieben
@@ -257,7 +258,7 @@ static void save(HWND w) {
     for (size_t i = 0; i < g_fields.size(); i++) {
         if (!changed[i] || !g_fields[i].addon.empty() || data_dir_custom()) continue;
         if (!set_firewall(port, value(g_fields[i]))) {   // nur bei Erfolg die neue Adresse speichern
-            MessageBoxW(w, L"Die Firewall-Regel konnte nicht auf die neue Adresse geändert werden. Es wurde nichts gespeichert.", APP_NAME, MB_ICONERROR);
+            MessageBoxW(w, T(L"Die Firewall-Regel konnte nicht auf die neue Adresse geändert werden. Es wurde nichts gespeichert.", L"The firewall rule couldn\u2019t be changed to the new address. Nothing was saved."), APP_NAME, MB_ICONERROR);
             return;
         }
         fw = true;
@@ -284,8 +285,9 @@ static void save(HWND w) {
     if (!err) { DestroyWindow(w); return; }
     if (fw && valid_ip(widen(old_ip))) set_firewall(port, widen(old_ip));   // die Datei hat die neue Adresse nicht, die Regel auch nicht
     if (err == 2) return broken(w);
-    MessageBoxW(w, err == 1 ? L"Die Einstellungsdatei wird gerade von einem anderen Programm geändert. Es wurde nichts gespeichert. Bitte noch einmal versuchen."
-                            : L"Die Einstellungen konnten nicht gespeichert werden.", APP_NAME, MB_ICONERROR);
+    MessageBoxW(w, err == 1 ? T(L"Die Einstellungsdatei wird gerade von einem anderen Programm geändert. Es wurde nichts gespeichert. Bitte noch einmal versuchen.",
+                                      L"Another program is changing the settings file right now. Nothing was saved. Please try again.")
+                            : T(L"Die Einstellungen konnten nicht gespeichert werden.", L"The settings couldn\u2019t be saved."), APP_NAME, MB_ICONERROR);
 }
 
 static void browse(int id) {
@@ -295,7 +297,7 @@ static void browse(int id) {
         wcsncpy_s(buf.data(), buf.size(), value(f).c_str(), _TRUNCATE);
         OPENFILENAMEW o = { sizeof o };
         o.hwndOwner = g_main;
-        o.lpstrFilter = L"Alle Dateien (*.*)\0*.*\0";
+        o.lpstrFilter = T(L"Alle Dateien (*.*)\0*.*\0", L"All files (*.*)\0*.*\0");
         o.lpstrFile = buf.data();
         o.nMaxFile = (DWORD)buf.size();
         o.lpstrTitle = f.label.c_str();
@@ -362,7 +364,7 @@ int run_settings() {
     RegisterClassW(&pc);
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-    g_main = CreateWindowW(c.lpszClassName, APP_NAME L" Einstellungen", style, 0, 0, px(520), px(400), nullptr, nullptr, inst, nullptr);
+    g_main = CreateWindowW(c.lpszClassName, T(APP_NAME L" Einstellungen", APP_NAME L" Settings"), style, 0, 0, px(520), px(400), nullptr, nullptr, inst, nullptr);
     SetPropW(g_main, TAG, (HANDLE)data_tag());
     g_page = CreateWindowExW(WS_EX_CONTROLPARENT, PAGE_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN, 0, 0, px(520), px(300),
                              g_main, nullptr, inst, nullptr);
@@ -371,9 +373,9 @@ int run_settings() {
     // Knopfleiste unten, immer sichtbar
     const int bar = 64;
     HWND line = add(g_main, L"STATIC", L"", SS_ETCHEDHORZ, 0, 0, 0, 0, 0, g_font);   // Trennlinie, Größe unten
-    HWND open = add(g_main, L"BUTTON", L"Datei öffnen", WS_TABSTOP, 24, 0, 130, 32, ID_OPEN, g_font);
-    HWND ok = add(g_main, L"BUTTON", L"Speichern", WS_TABSTOP | BS_DEFPUSHBUTTON, 256, 0, 120, 32, IDOK, g_font);
-    HWND cancel = add(g_main, L"BUTTON", L"Abbrechen", WS_TABSTOP, 384, 0, 112, 32, IDCANCEL, g_font);
+    HWND open = add(g_main, L"BUTTON", T(L"Datei öffnen", L"Open file"), WS_TABSTOP, 24, 0, 130, 32, ID_OPEN, g_font);
+    HWND ok = add(g_main, L"BUTTON", T(L"Speichern", L"Save"), WS_TABSTOP | BS_DEFPUSHBUTTON, 256, 0, 120, 32, IDOK, g_font);
+    HWND cancel = add(g_main, L"BUTTON", T(L"Abbrechen", L"Cancel"), WS_TABSTOP, 384, 0, 112, 32, IDCANCEL, g_font);
 
     RECT work;
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);

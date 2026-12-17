@@ -1,5 +1,5 @@
 // Eine exe, mehrere Rollen:
-//   (ohne)                  im Programmordner: Tray-Symbol; überall sonst: Installationsfenster
+//   (ohne)                  im Programmordner: Tray-Symbol; überall sonst: Installationsfenster (auch mit nur "--data ORDNER", für Tests)
 //   --tray [--data ORDNER]  Tray-Symbol (Entwicklung, schreibt tray.log)
 //   --open [--data ORDNER]  Startmenü-Eintrag: wie ohne Argument (Tray), startet zusätzlich den Host, falls er nicht läuft (Windows-Abfrage);
 //                           mit --data nur wie --tray und ohne Abfrage (Absicht im tray.log)
@@ -20,7 +20,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     wchar_t** raw = CommandLineToArgvW(GetCommandLineW(), &n);
     std::vector<std::wstring> a(raw + 1, raw + n);
     LocalFree(raw);
-    for (size_t i = 0; i + 1 < a.size(); i++) if (a[i] == L"--data") set_data_dir(a[i + 1]);
+    for (size_t i = 0; i + 1 < a.size(); i++)
+        if (a[i] == L"--data") { set_data_dir(a[i + 1]); a.erase(a.begin() + i, a.begin() + i + 2); break; }   // "--data" allein startet das Installationsfenster (Test)
     if (a.empty()) return _wcsicmp(exe_dir().c_str(), install_dir().c_str()) ? run_setup_window() : run_tray(false);
     if (a[0] == L"--tray") return run_tray(true);
     if (a[0] == L"--open") return run_tray(data_dir_custom(), true);

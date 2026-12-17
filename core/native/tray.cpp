@@ -43,7 +43,7 @@ static void start_setup(HWND w, const Addon& a) {
     x.lpParameters = args.c_str();
     x.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&x) || !x.hProcess) return;   // Windows-Abfrage abgelehnt
-    auto title = new std::wstring(widen(a.manifest.str("title", a.name)));
+    auto title = new std::wstring(mtext(a.manifest, "title", a.name));
     std::thread([w, title, h = x.hProcess] {
         DWORD code = 1;
         WaitForSingleObject(h, INFINITE);
@@ -105,33 +105,33 @@ static std::wstring setup_label(const Json& manifest) {
     std::string again = manifest.str("setup_again"), key = manifest.str("setup_file");
     auto defaults = manifest.find("defaults");
     std::string path = defaults ? defaults->str(key) : "";
-    if (!again.empty() && !key.empty() && !path.empty() && exists(widen(path))) return widen(again);
-    return widen(manifest.str("setup"));
+    if (!again.empty() && !key.empty() && !path.empty() && exists(widen(path))) return mtext(manifest, "setup_again");
+    return mtext(manifest, "setup");
 }
 
 static void show_menu(HWND w) {
     HMENU m = CreatePopupMenu();
     bool running = host_running();
-    AppendMenuW(m, MF_GRAYED, ID_STATE, running ? APP_NAME L" läuft" : APP_NAME L" läuft nicht");
+    AppendMenuW(m, MF_GRAYED, ID_STATE, running ? T(APP_NAME L" läuft", APP_NAME L" is running") : T(APP_NAME L" läuft nicht", APP_NAME L" is not running"));
     auto addons = scan_addons();
-    if (addons.empty()) AppendMenuW(m, MF_GRAYED, ID_STATE, L"Keine Add-ons installiert");
+    if (addons.empty()) AppendMenuW(m, MF_GRAYED, ID_STATE, T(L"Keine Add-ons installiert", L"No add-ons installed"));
     for (size_t i = 0; i < addons.size(); i++) {
-        std::wstring text = L"   " + widen(addons[i].manifest.str("title", addons[i].name)), setup = setup_label(addons[i].manifest);
+        std::wstring text = L"   " + mtext(addons[i].manifest, "title", addons[i].name), setup = setup_label(addons[i].manifest);
         if (setup.empty()) AppendMenuW(m, MF_GRAYED, ID_STATE, text.c_str());
         else AppendMenuW(m, 0, ID_SETUP + i, (text + L": " + setup).c_str());
     }
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, 0, ID_ADD, L"Add-on hinzufügen…");
-    AppendMenuW(m, 0, ID_FOLDER, L"Add-on-Ordner öffnen");
+    AppendMenuW(m, 0, ID_ADD, T(L"Add-on hinzufügen…", L"Add add-on…"));
+    AppendMenuW(m, 0, ID_FOLDER, T(L"Add-on-Ordner öffnen", L"Open add-on folder"));
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, 0, ID_CODE, L"Verbindungscode kopieren");
+    AppendMenuW(m, 0, ID_CODE, T(L"Verbindungscode kopieren", L"Copy connection code"));
     HMENU yaml = CreatePopupMenu();   // wird mit m zerstört
-    AppendMenuW(yaml, 0, ID_TOKEN, L"Token kopieren");
-    AppendMenuW(yaml, 0, ID_SECRET, L"Geheimnis kopieren");
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)yaml, L"Für YAML");
-    AppendMenuW(m, 0, ID_SETTINGS, L"Einstellungen…");
+    AppendMenuW(yaml, 0, ID_TOKEN, T(L"Token kopieren", L"Copy token"));
+    AppendMenuW(yaml, 0, ID_SECRET, T(L"Geheimnis kopieren", L"Copy secret"));
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)yaml, T(L"Für YAML", L"For YAML"));
+    AppendMenuW(m, 0, ID_SETTINGS, T(L"Einstellungen…", L"Settings…"));
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, 0, running ? ID_EXIT : ID_START, running ? L"" APP_NAME L" beenden" : L"" APP_NAME L" starten");
+    AppendMenuW(m, 0, running ? ID_EXIT : ID_START, running ? T(APP_NAME L" beenden", L"Quit " APP_NAME) : T(APP_NAME L" starten", L"Start " APP_NAME));
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(w);   // sonst schließt das Menü nicht beim Klick daneben
@@ -145,7 +145,8 @@ static void show_menu(HWND w) {
     case ID_SECRET: elevated(w, exe_path().c_str(), L"--copy secret"); break;
     case ID_SETTINGS: elevated(w, exe_path().c_str(), data_dir_custom() ? L"--settings --data \"" + data_dir() + L"\"" : L"--settings"); break;
     case ID_EXIT:
-        if (MessageBoxW(w, APP_NAME L" beenden?\n\nHome Assistant erreicht diesen PC dann nicht mehr, bis du den PC neu startest oder " APP_NAME L" im Startmenü öffnest.",
+        if (MessageBoxW(w, T(APP_NAME L" beenden?\n\nHome Assistant erreicht diesen PC dann nicht mehr, bis du den PC neu startest oder " APP_NAME L" im Startmenü öffnest.",
+                             L"Quit " APP_NAME L"?\n\nHome Assistant will no longer be able to reach this PC until you restart the PC or open " APP_NAME L" from the Start menu."),
                         APP_NAME, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) start_stop(w);
         break;
     case ID_START: elevated(w, exe_path().c_str(), L"--start"); break;
@@ -160,20 +161,20 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) show_menu(w);
         return 0;
     case WM_RUNNING:   // ein zweiter Start (z. B. aus dem Startmenü) meldet sich
-        notify(APP_NAME, L"Poltergeist läuft schon, das Symbol ist unten rechts", NIIF_INFO);
+        notify(APP_NAME, T(L"Poltergeist läuft schon, das Symbol ist unten rechts", L"Poltergeist is already running. Its icon is in the notification area."), NIIF_INFO);
         return 0;
     case WM_STOP_DONE:
         if (!wp) DestroyWindow(w);   // entfernt das Symbol und beendet das Tray
-        else notify(APP_NAME, L"Konnte nicht beendet werden", NIIF_ERROR);
+        else notify(APP_NAME, T(L"Konnte nicht beendet werden", L"Couldn\u2019t quit"), NIIF_ERROR);
         return 0;
     case WM_COPY_DONE:
-        if (!wp) notify(APP_NAME, L"Verbindungscode kopiert. Füge ihn in Home Assistant ein: Integration Poltergeist, PC hinzufügen.", NIIF_INFO);
-        else notify(APP_NAME, L"Der Verbindungscode konnte nicht kopiert werden", NIIF_ERROR);
+        if (!wp) notify(APP_NAME, T(L"Verbindungscode kopiert. Füge ihn in Home Assistant ein: Integration Poltergeist, PC hinzufügen.", L"Connection code copied. Paste it into Home Assistant: Poltergeist integration, add PC."), NIIF_INFO);
+        else notify(APP_NAME, T(L"Der Verbindungscode konnte nicht kopiert werden", L"Couldn\u2019t copy the connection code"), NIIF_ERROR);
         return 0;
     case WM_SETUP_DONE: {   // 0 = eingerichtet, 1 = abgebrochen, sonst Fehler
         auto title = (std::wstring*)lp;
-        if (!wp) notify(title->c_str(), L"Eingerichtet und eingeschaltet", NIIF_INFO);
-        else if (wp != 1) notify(title->c_str(), L"Konnte nicht eingerichtet werden", NIIF_ERROR);
+        if (!wp) notify(title->c_str(), T(L"Eingerichtet und eingeschaltet", L"Set up and turned on"), NIIF_INFO);
+        else if (wp != 1) notify(title->c_str(), T(L"Konnte nicht eingerichtet werden", L"Couldn\u2019t be set up"), NIIF_ERROR);
         delete title;
         return 0;
     }
@@ -223,8 +224,8 @@ static void check_addons(bool first) {
     for (auto& a : scan_addons()) {
         ULONGLONG id = now[a.name] = folder_id(a.dir);
         auto old = g_known.find(a.name);
-        if (old == g_known.end()) added.push_back(widen(a.manifest.str("title", a.name)));
-        else if (old->second != id) updated.push_back(widen(a.manifest.str("title", a.name)));
+        if (old == g_known.end()) added.push_back(mtext(a.manifest, "title", a.name));
+        else if (old->second != id) updated.push_back(mtext(a.manifest, "title", a.name));
     }
     auto rejected = files(L"*.zip.ungueltig");
     for (auto& f : rejected) if (!g_bad.count(f)) bad.push_back(f.substr(0, f.size() - 10));
@@ -232,9 +233,10 @@ static void check_addons(bool first) {
     g_bad = rejected;
     if (first) return;
     std::wstring text = join(added);
-    if (!updated.empty()) text += (text.empty() ? L"" : L"\nAktualisiert: ") + join(updated);
-    if (!bad.empty()) notify(L"Kein gültiges Add-on", join(bad), NIIF_WARNING);
-    else if (!text.empty()) notify(added.empty() ? L"Add-ons aktualisiert" : L"Add-ons hinzugefügt", text, NIIF_INFO);
+    if (!updated.empty()) text += (text.empty() ? L"" : T(L"\nAktualisiert: ", L"\nUpdated: ")) + join(updated);
+    if (!bad.empty()) notify(T(L"Kein gültiges Add-on", L"Not a valid add-on"), join(bad), NIIF_WARNING);
+    else if (!text.empty()) notify(added.empty() ? T(L"Add-ons aktualisiert", updated.size() == 1 ? L"Add-on updated" : L"Add-ons updated")
+                                : T(L"Add-ons hinzugefügt", added.size() == 1 ? L"Add-on added" : L"Add-ons added"), text, NIIF_INFO);
 }
 
 static void CALLBACK settled(HWND w, UINT, UINT_PTR id, DWORD) {   // kurz nach der letzten Änderung
@@ -305,7 +307,7 @@ int add_addons_dialog() {
     o.lpstrFilter = L"Add-ons (*.zip)\0*.zip\0";
     o.lpstrFile = buf.data();
     o.nMaxFile = (DWORD)buf.size();
-    o.lpstrTitle = L"Add-ons auswählen";
+    o.lpstrTitle = T(L"Add-ons auswählen", L"Select add-ons");
     o.Flags = OFN_EXPLORER | OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&o)) return 0;
     // ein Treffer: ganzer Pfad; mehrere: Ordner, dann die Dateinamen, jeweils mit NUL getrennt
@@ -316,7 +318,7 @@ int add_addons_dialog() {
     for (auto& f : files) {
         std::wstring dst = addons_dir() + L"\\" + f.substr(f.find_last_of(L'\\') + 1);
         if (!CopyFileW(f.c_str(), dst.c_str(), FALSE)) {
-            MessageBoxW(nullptr, (L"Konnte nicht kopiert werden:\n" + f).c_str(), APP_NAME, MB_ICONERROR);
+            MessageBoxW(nullptr, (std::wstring(T(L"Konnte nicht kopiert werden:\n", L"Couldn\u2019t copy:\n")) + f).c_str(), APP_NAME, MB_ICONERROR);
             return 1;
         }
     }
@@ -339,7 +341,7 @@ int copy_secret(const std::string& key) {
     Json c;
     bool code = key == "code";
     if (!read_file(data_dir() + L"\\config.json", text) || !Json::parse(text, c) || c.str(code ? "token" : key).empty() || (code && c.str("secret").empty())) {
-        MessageBoxW(nullptr, L"Die Einstellungsdatei ist nicht lesbar.", APP_NAME, MB_ICONERROR);
+        MessageBoxW(nullptr, T(L"Die Einstellungsdatei ist nicht lesbar.", L"The settings file can\u2019t be read."), APP_NAME, MB_ICONERROR);
         return 1;
     }
     std::string value = c.str(key);

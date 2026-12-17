@@ -1,7 +1,9 @@
 """Tests des Einstellungsfensters: startet die echte Poltergeist.exe mit --settings --data <Temp> und steuert das eigene Kindfenster
 per Fensternachrichten (keine Tasten- oder Mausereignisse im System). Die Firewall wird mit --data nie angefasst.
 Vorher bauen: core\\build-native.ps1. Nicht gleichzeitig mit test_native laufen lassen (beide nutzen den Add-on-Ordner neben der exe).
-Aufruf (im Ordner core/):  py -m unittest tests.test_settings"""
+Aufruf (im Ordner core/):  py -m unittest tests.test_settings
+Die Oberfläche ist je nach Windows-Sprache deutsch oder englisch: Die Tests nageln sie auf Deutsch fest (POLTERGEIST_LANG=de, gilt nur mit --data);
+die englischen Tests setzen POLTERGEIST_LANG=en selbst."""
 import ctypes
 import json
 import os
@@ -14,6 +16,7 @@ import unittest
 from ctypes import wintypes
 from pathlib import Path
 
+os.environ["POLTERGEIST_LANG"] = "de"
 EXE = Path(os.environ["USERPROFILE"]) / "poltergeist-build" / "native" / "Poltergeist.exe"
 W, L, WP = wintypes.HWND, wintypes.LPARAM, wintypes.WPARAM
 u = ctypes.WinDLL("user32", use_last_error=True)
@@ -139,6 +142,74 @@ def config():
                         "weg": {"enabled": True, "foo": 1}}}
 
 
+g = ctypes.WinDLL("gdi32", use_last_error=True)
+u.GetDC.restype = wintypes.HDC
+u.GetDC.argtypes = [W]
+u.ReleaseDC.argtypes = [W, wintypes.HDC]
+u.DrawTextW.argtypes = [wintypes.HDC, wintypes.LPCWSTR, ctypes.c_int, ctypes.POINTER(wintypes.RECT), wintypes.UINT]
+u.GetWindowLongW.argtypes = [W, ctypes.c_int]
+u.GetWindowTextLengthW.argtypes = [W]
+u.GetDpiForSystem.restype = wintypes.UINT
+u.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+u.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+g.SelectObject.restype = ctypes.c_void_p
+g.SelectObject.argtypes = [wintypes.HDC, ctypes.c_void_p]
+WM_GETFONT = 0x31
+g.GetObjectW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+g.CreateFontIndirectW.restype = ctypes.c_void_p
+g.CreateFontIndirectW.argtypes = [ctypes.c_void_p]
+g.DeleteObject.argtypes = [ctypes.c_void_p]
+
+
+class LogFont(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_long) for n in ("height", "width", "escapement", "orientation", "weight")] + \
+               [(n, ctypes.c_byte) for n in ("italic", "underline", "strike", "charset", "out", "clip", "quality", "pitch")] + [("face", ctypes.c_wchar * 32)]
+
+
+def all_children(w):
+    found = []
+
+    @ENUM
+    def each(c, _):
+        found.append(c)
+        return True
+    u.EnumChildWindows(w, each, 0)
+    return found
+
+
+def overflows(w):
+    """Texte, die nicht in ihr Feld passen: (Text, Breite des Felds, Höhe des Felds, Breite des Texts, Höhe des Texts).
+    Gemessen mit der Schrift des Steuerelements: Beschriftungen und Kästchen brechen um, Knöpfe und Kästchen nur, wenn eine Zeile nicht reicht."""
+    old = u.SetThreadDpiAwarenessContext(ctypes.c_void_p(-2))   # wie die exe (System-DPI): sonst liefert Windows umgerechnete Größen
+    bad = []
+    for c in all_children(w):
+        cls = ctypes.create_unicode_buffer(32)
+        u.GetClassNameW(c, cls, 32)
+        t = text(c)
+        if cls.value not in ("Static", "Button") or not t:
+            continue
+        style, r = u.GetWindowLongW(c, -16), wintypes.RECT()
+        u.GetClientRect(c, ctypes.byref(r))
+        kind = style & 0xF if cls.value == "Button" else None
+        check = kind in (2, 3, 4, 5, 6, 9)   # Kästchen und Auswahlpunkte: links ein Symbol
+        dpi = u.GetDpiForSystem()
+        avail = r.right - (20 * dpi // 96 if check else 0) - (12 * dpi // 96 if kind is not None and not check else 0)   # Platz für Symbol bzw. Rand
+        rc = wintypes.RECT(0, 0, avail, 0)
+        hdc = u.GetDC(c)
+        lf = LogFont()   # die Schrift gehört dem anderen Prozess: Beschreibung lesen und nachbauen
+        g.GetObjectW(u.SendMessageW(c, WM_GETFONT, 0, None), ctypes.sizeof(lf), ctypes.byref(lf))
+        font = g.CreateFontIndirectW(ctypes.byref(lf))
+        prev = g.SelectObject(hdc, font)
+        u.DrawTextW(hdc, t, -1, ctypes.byref(rc), 0x400 | 0x800 | (0x20 if kind is not None else 0x10))   # CALCRECT, NOPREFIX, SINGLELINE bzw. WORDBREAK
+        g.SelectObject(hdc, prev)
+        g.DeleteObject(font)
+        u.ReleaseDC(c, hdc)
+        if rc.right > avail or rc.bottom > r.bottom:
+            bad.append((t, avail, r.bottom, rc.right, rc.bottom))
+    u.SetThreadDpiAwarenessContext(old)
+    return bad
+
+
 @unittest.skipUnless(EXE.exists(), "Poltergeist.exe nicht gebaut")
 class Settings(unittest.TestCase):
     def setUp(self):
@@ -165,9 +236,9 @@ class Settings(unittest.TestCase):
     def read(self):
         return json.loads(self.cfg.read_text(encoding="utf-8"))
 
-    def launch(self, wait_window=True, data=None):
+    def launch(self, wait_window=True, data=None, lang="de"):
         si = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)   # ohne Aktivierung
-        p = subprocess.Popen([str(EXE), "--settings", "--data", str(data or self.data)], startupinfo=si)
+        p = subprocess.Popen([str(EXE), "--settings", "--data", str(data or self.data)], startupinfo=si, env={**os.environ, "POLTERGEIST_LANG": lang})
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
         if not wait_window:
@@ -593,7 +664,7 @@ class Settings(unittest.TestCase):
     def test_setup_fenster_mit_der_echten_exe(self):
         # ohne Argument aus dem Build-Ordner: Installationsfenster; ist hier schon etwas installiert, das Aktualisieren-Fenster mit Versionszeile
         si = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)
-        p = subprocess.Popen([str(EXE)], startupinfo=si)
+        p = subprocess.Popen([str(EXE), "--data", str(self.data)], startupinfo=si)
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
         w = None
@@ -611,6 +682,126 @@ class Settings(unittest.TestCase):
         else:
             self.assertIn("Poltergeist installieren", texts)
             self.assertFalse(any("Version" in t for t in texts), texts)
+
+    # ---------------------------------------------------------------- Sprache
+    def english_addons(self):   # wie die echten Manifeste mit _en (title_en, label_en, setup_en)
+        for n, m in json.loads(json.dumps(ADDONS)).items():
+            m["title_en"] = {"aaa": "First", "bbb": "Lock", "ccc": "Other"}[n]
+            for sdef in m["settings"]:
+                sdef["label_en"] = sdef["label"] + " (en)"
+            if n == "bbb":
+                m["setup_en"] = "Set it up\u2026"
+            self.write_addon(n, json.loads(json.dumps(m).replace("PINDATEI", str(self.pin).replace("\\", "\\\\"))))
+
+    def test_englisch_beschriftungen(self):
+        self.english_addons()
+        p, w = self.launch(lang="en")
+        c, texts = children(w), [text(h) for h in self.statics(w)]
+        self.assertEqual(text(w), "Poltergeist Settings")
+        for t in ("Settings", "Home Assistant", "Local IP address of Home Assistant (not a URL):", "Add-ons"):
+            self.assertIn(t, texts)
+        self.assertEqual((text(c[OPEN]), text(c[IDOK]), text(c[IDCANCEL])), ("Open file", "Save", "Cancel"))
+        self.assertEqual(text(c[box(0)]), "First")
+        self.assertEqual(text(c[box(1)]), "Lock (set up from the tray icon first)")
+        self.assertEqual(text(c[box(0, 1)]), "Schalter (en)")
+        self.assertEqual(text(c[box(0, 5) + 50]), "Browse\u2026")
+        self.assertIn("Please enter the local IP address of Home Assistant", self.msgbox_text_for(p, w, IP, "abc"))
+        set_text(c[IP], "192.168.1.10")
+        self.assertEqual(self.msgbox_text_for(p, w, box(0, 3), "10"), "\u201cGanzzahl (en)\u201d: Please enter a whole number from 1 to 9.")
+        set_text(c[box(0, 3)], "5")
+        self.assertIn("a number from 0 to 1", self.msgbox_text_for(p, w, box(0, 4), "x"))
+        self.assertEqual(self.read(), self.orig)
+
+    def test_englisch_ohne_en_felder_bleibt_deutsch(self):   # Add-ons von vor 0.6 haben kein _en: es gilt der deutsche Text
+        p, w = self.launch(lang="en")
+        c = children(w)
+        self.assertEqual(text(c[box(0)]), "Erstes")
+        self.assertEqual(text(c[box(0, 1)]), "Schalter")
+        self.assertEqual(text(c[box(1)]), "Sperre (set up from the tray icon first)")
+        self.assertEqual(text(c[box(2)]), "Anderes")
+        self.assertEqual(text(c[IDOK]), "Save")
+
+    def test_ohne_addons_hinweis_englisch(self):
+        shutil.rmtree(self.addons)
+        p, w = self.launch(lang="en")
+        self.assertTrue(any(t.startswith("No add-ons installed.") for t in map(text, self.statics(w))))
+
+    def test_nichts_ist_breiter_als_sein_feld_einstellungen(self):
+        shutil.rmtree(self.addons)
+        real = {   # Felder wie in den echten Manifesten (unlock, power, gw2), je mit deutschem und englischem Text
+            "unlock": {"title": "Entsperren", "title_en": "Unlock", "setup": "PIN hinterlegen\u2026", "setup_en": "Set PIN\u2026", "setup_file": "pin_file",
+                       "defaults": {"enabled": False, "pin_file": "C:\\gibtsnicht.pin", "press_enter": False},
+                       "settings": [{"key": "press_enter", "label": "Nach der PIN die Eingabetaste dr\u00fccken", "label_en": "Press Enter after the PIN"}]},
+            "power": {"title": "Herunterfahren und Energiesparmodus", "title_en": "Shut down and sleep",
+                      "defaults": {"enabled": True, "force": False, "sleep_delay": 2},
+                      "settings": [{"key": "force", "label": "Beim Herunterfahren und Abmelden offene Programme hart beenden",
+                                    "label_en": "Force open programs to close on shut down and sign out"},
+                                   {"key": "sleep_delay", "label": "Wartezeit vor dem Energiesparmodus (Sekunden)", "label_en": "Delay before sleep (seconds)", "min": 0, "max": 60}]},
+            "gw2": {"title": "Guild Wars 2 starten", "title_en": "Start Guild Wars 2",
+                    "defaults": {"enabled": True, "gw2_exe": "C:\\Program Files\\Guild Wars 2\\Gw2-64.exe", "login_timeout": 120, "play_timeout": 180},
+                    "settings": [{"key": "gw2_exe", "label": "Programmdatei von Guild Wars 2 (Gw2-64.exe)", "label_en": "Guild Wars 2 program file (Gw2-64.exe)", "type": "file"},
+                                 {"key": "login_timeout", "label": "Wartezeit auf den Launcher (Sekunden)", "label_en": "Wait for the launcher (seconds)", "min": 10, "max": 400},
+                                 {"key": "play_timeout", "label": "Wartezeit auf \u201eSpielen\u201c nach Login (Sekunden)", "label_en": "Wait for the Play button after login (seconds)", "min": 10, "max": 400}]},
+        }
+        for n, m in real.items():
+            self.write_addon(n, {"exe": "x.exe", "actions": {}, **m})
+        for lang in ("de", "en"):
+            p, w = self.launch(lang=lang)
+            self.assertEqual(overflows(w), [], lang)
+            self.save(w)
+            self.exits(p)
+
+    def setup_window(self, lang, state):
+        """Installationsfenster der echten exe, nur mit --data: state "neu" (kein Datenordner), "verloren" (Datenordner ohne config.json),
+        "aktualisieren" (eine Attrappe als installiertes Programm: keine Versionszeile). POLTERGEIST_PROGRAMFILES (gilt nur mit --data) zeigt in den Temp-Ordner, nichts Echtes wird gelesen."""
+        pf = self.dir / ("pf-" + state)
+        pf.mkdir(exist_ok=True)
+        data = self.dir / "nodata"
+        if state != "neu":
+            data = self.data
+        if state == "verloren":
+            self.cfg.unlink(missing_ok=True)
+        if state == "aktualisieren":
+            (pf / "Poltergeist").mkdir(exist_ok=True)
+            (pf / "Poltergeist" / "Poltergeist.exe").write_bytes(b"x")
+        si = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)
+        p = subprocess.Popen([str(EXE), "--data", str(data)], startupinfo=si, env={**os.environ, "POLTERGEIST_LANG": lang, "POLTERGEIST_PROGRAMFILES": str(pf)})
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        for _ in range(100):
+            w = next((w for w, c in top_windows(p.pid) if c == "Poltergeist.Setup" and u.IsWindowVisible(w)), None)
+            if w and IDCANCEL in children(w) and focus_of(tid_of(w)):
+                return p, w
+            time.sleep(0.1)
+        self.fail("kein Setup-Fenster")
+
+    def test_setup_fenster_englisch(self):
+        p, w = self.setup_window("en", "neu")
+        texts = [text(h) for h in self.statics(w)]
+        self.assertEqual(text(w), "Poltergeist Setup")
+        self.assertEqual(texts[:2], ["Install Poltergeist", "Home Assistant will then be able to send commands to this PC. What the PC can do depends on the add-ons you install."])
+        self.assertIn("Local IP address of Home Assistant (not a URL):", texts)
+        self.assertEqual((text(children(w)[IDOK]), text(children(w)[IDCANCEL])), ("Install", "Cancel"))
+        p.kill()
+        p, w = self.setup_window("en", "aktualisieren")
+        texts = [text(h) for h in self.statics(w)]
+        self.assertEqual(texts[:2], ["Update Poltergeist", "The Home Assistant address, your settings and add-ons will be kept."])
+        self.assertEqual(text(children(w)[IDOK]), "Update")
+
+    def test_setup_fenster_deutsch(self):
+        p, w = self.setup_window("de", "neu")
+        texts = [text(h) for h in self.statics(w)]
+        self.assertEqual(text(w), "Poltergeist einrichten")
+        self.assertEqual(texts[:2], ["Poltergeist installieren", "Home Assistant kann danach Befehle an diesen PC schicken. Was der PC kann, bestimmst du mit Add-ons."])
+        self.assertEqual((text(children(w)[IDOK]), text(children(w)[IDCANCEL])), ("Installieren", "Abbrechen"))
+
+    def test_nichts_ist_breiter_als_sein_feld_setup(self):
+        for lang in ("de", "en"):
+            for state in ("neu", "aktualisieren", "verloren"):
+                p, w = self.setup_window(lang, state)
+                self.assertEqual(overflows(w), [], (lang, state))
+                p.kill()
+                p.wait()
 
     def statics(self, w):   # Beschriftungen haben keine ID: alle Unterfenster durchgehen
         found = []

@@ -107,6 +107,11 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
   Token und Geheimnis bekommt ein Add-on nie.
 - Antwort: erste Zeile auf stdout `<HTTP-Code> <JSON>`, z. B. `202 {"status": "started"}`. Danach darf es weiterarbeiten; weitere Zeilen landen im Log.
 - `auth`: `token` oder `challenge`. `run_as`: `system` oder `user` (Sitzung des Benutzers; keine stdout-Antwort, Log über `SET_LOG_FILE`).
+- Sprache der Oberfläche: Tray, Setup, Einstellungen und die PIN-Fenster der Add-ons sind deutsch oder englisch, je nach Windows-Anzeigesprache des Benutzers,
+  der sie öffnet (`GetUserDefaultUILanguage`: Deutsch in jeder Region → Deutsch, sonst Englisch; keine Auswahl). Texte aus dem Manifest, die das Tray oder das Fenster zeigt
+  (`title`, `setup`, `setup_again`, Einstellungen `label`), haben optional eine Entsprechung mit `_en`; fehlt sie (Add-ons von vor 0.6), gilt der deutsche Text.
+  Der Host (SYSTEM) erzeugt keine Texte für die Oberfläche; Logs und HTTP-Antworten bleiben unverändert. Nur mit `--data` erzwingt die Umgebungsvariable `POLTERGEIST_LANG=de|en`
+  die Sprache (Tests); `POLTERGEIST_PROGRAMFILES` (ebenfalls nur mit `--data`) setzt den Programmordner für Tests des Installationsfensters. `--data ORDNER` allein öffnet das Installationsfenster.
 - Für `GET /info` (nur diese Felder, nie `defaults` oder Einstellungswerte): `title_en` (optional, englischer Titel; neben jedem `title` erlaubt, am Add-on, an Aktionen, Anzeigen und Auswahlen; die HA-Integration zeigt ihn, wenn Home Assistant nicht auf Deutsch läuft, sonst `title`; gehört zur Prüfsumme), je Aktion `title` (sonst der Name), `icon` (mdi:…) und `hidden: true`
   (Aktion fehlt in `/info`, bleibt aber aufrufbar, z. B. `diag`); `sensors` (Objekt: Status-Feld → `title`, `icon`) macht aus Ja/Nein-Feldern von `/status` Anzeigen;
   `selects` (Liste) beschreibt eine Auswahl: `action` ist die Aktion, `arg` das Body-Feld mit der gewählten Kennung, `options` das Feld in `/status` mit der Liste
@@ -115,10 +120,10 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
 - `status` prüft, ob ein Programm läuft. Mit `status_command: true` liefert zusätzlich `beispiel.exe status` eigene Felder.
 - `"setup": "PIN hinterlegen…"` macht aus dem Add-on einen Menüpunkt im Tray. Er startet `beispiel.exe setup` mit Adminrechten und den
   `SET_`-Variablen; das Add-on zeigt sein eigenes Fenster. Exit-Code 0 schaltet es ein, 1 heißt abgebrochen. Übers Netz nicht erreichbar.
-  Optional: `"setup_again": "PIN ändern…"` ist die Beschriftung des Menüpunkts, sobald das Add-on eingerichtet ist. `"setup_file": "pin_file"`
+  Optional: `"setup_en": "Set PIN…"` und `"setup_again_en": "Change PIN…"` für die englische Oberfläche (fehlen sie, gilt der deutsche Text). `"setup_again": "PIN ändern…"` ist die Beschriftung des Menüpunkts, sobald das Add-on eingerichtet ist. `"setup_file": "pin_file"`
   nennt die Einstellung, deren Standardpfad auf Existenz geprüft wird: Gibt es die Datei, gilt das Add-on als eingerichtet. Ohne
   `setup_again` bleibt es bei `setup`. Beispiel `unlock`: erst "Entsperren: PIN hinterlegen…", danach "Entsperren: PIN ändern…".
-- `settings` (optional) legt fest, was das Einstellungsfenster zeigt: `key` (muss in `defaults` stehen), `label`, `type` (nur `"file"`: Feld mit
+- `settings` (optional) legt fest, was das Einstellungsfenster zeigt: `key` (muss in `defaults` stehen), `label` (optional `label_en` für die englische Oberfläche; fehlt es, gilt `label`), `type` (nur `"file"`: Feld mit
   "Durchsuchen…") sowie `min` und `max` für Zahlen. Der Typ (Zahl, Text, ja/nein) folgt dem Wert in `defaults`; Listen und Objekte werden nicht gezeigt.
   Das Kästchen "ein/aus" hat jedes Add-on, auch ohne `defaults`.
 - Add-ons mit `run_as: system` haben volle Rechte auf dem PC: nur aus vertrauenswürdiger Quelle installieren.

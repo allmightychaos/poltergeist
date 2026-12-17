@@ -36,6 +36,19 @@ std::wstring data_dir() {
 }
 void set_data_dir(const std::wstring& dir) { g_data = dir; }
 bool data_dir_custom() { return !g_data.empty(); }
+bool lang_de() {
+    static int de = -1;   // einmal ermittelt
+    if (de < 0) {
+        wchar_t v[8] = L"";
+        if (data_dir_custom() && GetEnvironmentVariableW(L"POLTERGEIST_LANG", v, 8) && (!wcscmp(v, L"de") || !wcscmp(v, L"en"))) de = !wcscmp(v, L"de");
+        else de = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_GERMAN;
+    }
+    return de;
+}
+std::wstring mtext(const Json& m, const char* key, const std::string& fallback) {
+    std::string en = lang_de() ? "" : m.str(std::string(key) + "_en");
+    return widen(en.empty() ? m.str(key, fallback) : en);
+}
 std::wstring addons_dir() { return exe_dir() + L"\\addons"; }
 
 bool read_file(const std::wstring& path, std::string& out) {

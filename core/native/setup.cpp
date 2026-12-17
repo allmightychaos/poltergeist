@@ -23,7 +23,8 @@ static bool g_stopped = false;   // stop_running() lief schon: bei einem Fehler 
 
 std::wstring install_dir() {
     wchar_t p[512];
-    DWORD n = GetEnvironmentVariableW(L"ProgramFiles", p, 512);
+    DWORD n = data_dir_custom() ? GetEnvironmentVariableW(L"POLTERGEIST_PROGRAMFILES", p, 512) : 0;   // nur mit --data: Tests simulieren einen anderen Programmordner (ProgramFiles lässt sich per Umgebung nicht ändern)
+    if (!n) n = GetEnvironmentVariableW(L"ProgramFiles", p, 512);
     return (n ? std::wstring(p, n) : std::wstring(L"C:\\Program Files")) + L"\\" APP_NAME;
 }
 
@@ -136,7 +137,7 @@ std::wstring task_xml(const std::wstring& exe) {
 static int fail(const wchar_t* step) {
     DWORD e = GetLastError();
     if (g_stopped) run_hidden(system_tool(L"schtasks.exe") + L"/Run /TN " APP_NAME);   // den bisherigen Host wieder starten (ohne Aufgabe wirkungslos)
-    MessageBoxW(nullptr, (std::wstring(L"Die Installation ist fehlgeschlagen bei:\n") + step + L"\n\nWindows-Fehler " + std::to_wstring(e)).c_str(),
+    MessageBoxW(nullptr, (std::wstring(T(L"Die Installation ist fehlgeschlagen bei:\n", L"Installation failed at:\n")) + step + T(L"\n\nWindows-Fehler ", L"\n\nWindows error ") + std::to_wstring(e)).c_str(),
                 APP_NAME, MB_ICONERROR | MB_SETFOREGROUND);
     return 1;
 }
@@ -170,7 +171,7 @@ int install(std::wstring ha_ip) {
         ha_ip = widen(c.str("ha_ip"));
         if (!valid_ip(ha_ip)) return EXIT_NO_IP;
     }
-    if (!valid_ip(ha_ip)) return fail(L"Adresse von Home Assistant prüfen");
+    if (!valid_ip(ha_ip)) return fail(T(L"Adresse von Home Assistant prüfen", L"Checking the Home Assistant address"));
     stop_running();
 
     std::error_code ec;
@@ -188,16 +189,16 @@ int install(std::wstring ha_ip) {
         DWORD e = GetLastError();
         DeleteFileW(neu.c_str());
         SetLastError(e);
-        return fail(L"Programm kopieren");
+        return fail(T(L"Programm kopieren", L"Copying the program"));
     }
     fs::create_directories(data + L"\\logs", ec);
-    if (!protect(data, L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")) return fail(L"Datenordner schützen");
+    if (!protect(data, L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")) return fail(T(L"Datenordner schützen", L"Protecting the data folder"));
     // Add-ons in der Benutzersitzung (z. B. ein Spiel starten) schreiben hier ihr Log
-    if (!protect(data + L"\\logs", L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)")) return fail(L"Log-Ordner einrichten");
+    if (!protect(data + L"\\logs", L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)")) return fail(T(L"Log-Ordner einrichten", L"Setting up the log folder"));
 
     // vorhandene Einstellungen (Token, PIN-Verweis, Add-ons) bleiben erhalten; unter der Sperre neu gelesen, der Host kann geschrieben haben
     HANDLE lk = lock_config();
-    if (!lk) return fail(L"Einstellungen sperren (config.lock)");
+    if (!lk) return fail(T(L"Einstellungen sperren (config.lock)", L"Locking the settings (config.lock)"));
     bool ok = read_settings(cfg, c);
     if (ok && c.k.empty()) c = first;   // fehlt sie jetzt, gilt die erste Fassung (keine neuen Token und Geheimnisse)
     if (ok) {
@@ -205,20 +206,20 @@ int install(std::wstring ha_ip) {
         ok = write_file(cfg, c.dump(2));
     }
     unlock_config(lk);
-    if (!ok) return fail(L"Einstellungen schreiben");
+    if (!ok) return fail(T(L"Einstellungen schreiben", L"Writing the settings"));
     std::wstring port = std::to_wstring(c.num("port", 8766));
 
-    if (!set_firewall(port, ha_ip)) return fail(L"Firewall-Regel anlegen");
+    if (!set_firewall(port, ha_ip)) return fail(T(L"Firewall-Regel anlegen", L"Creating the firewall rule"));
 
     std::wstring xml = task_xml(exe), xml_file = data + L"\\aufgabe.xml";
     std::string bytes("\xFF\xFE", 2);
     bytes.append((const char*)xml.data(), xml.size() * sizeof(wchar_t));
-    if (!write_file(xml_file, bytes)) return fail(L"Autostart vorbereiten");
+    if (!write_file(xml_file, bytes)) return fail(T(L"Autostart vorbereiten", L"Preparing autostart"));
     int e = run_hidden(system_tool(L"schtasks.exe") + L"/Create /F /TN " APP_NAME L" /XML \"" + xml_file + L"\"");
     DeleteFileW(xml_file.c_str());
-    if (e) return fail(L"Autostart einrichten");
+    if (e) return fail(T(L"Autostart einrichten", L"Setting up autostart"));
 
-    if (!set_value(RUN_KEY, APP_NAME, L"\"" + exe + L"\"")) return fail(L"Tray-Autostart einrichten");
+    if (!set_value(RUN_KEY, APP_NAME, L"\"" + exe + L"\"")) return fail(T(L"Tray-Autostart einrichten", L"Setting up tray autostart"));
     set_value(UNINSTALL_KEY, L"DisplayName", APP_NAME);
     set_value(UNINSTALL_KEY, L"DisplayVersion", L"" APP_VERSION);
     set_value(UNINSTALL_KEY, L"DisplayIcon", exe);
@@ -229,9 +230,9 @@ int install(std::wstring ha_ip) {
 
     create_shortcut(exe, dir);
 
-    if (run_hidden(system_tool(L"schtasks.exe") + L"/Run /TN " APP_NAME)) return fail(L"Programm starten");
+    if (run_hidden(system_tool(L"schtasks.exe") + L"/Run /TN " APP_NAME)) return fail(T(L"Programm starten", L"Starting the program"));
     for (int i = 0; i < 50 && !host_running(); i++) Sleep(200);
-    return host_running() ? 0 : fail(L"Programm starten (Details in C:\\ProgramData\\Poltergeist\\poltergeist.log)");
+    return host_running() ? 0 : fail(T(L"Programm starten (Details in C:\\ProgramData\\Poltergeist\\poltergeist.log)", L"Starting the program (details in C:\\ProgramData\\Poltergeist\\poltergeist.log)"));
 }
 
 int uninstall() {
@@ -239,8 +240,9 @@ int uninstall() {
         ShellExecuteW(nullptr, L"runas", exe_path().c_str(), L"--uninstall", nullptr, SW_SHOWNORMAL);
         return 0;
     }
-    if (MessageBoxW(nullptr, APP_NAME L" und alle Add-ons entfernen?", APP_NAME, MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) != IDYES) return 0;
-    bool data = MessageBoxW(nullptr, L"Auch die Einstellungen löschen (Token, Geheimnis, hinterlegte PIN, Logs)?\nDas lässt sich nicht rückgängig machen.",
+    if (MessageBoxW(nullptr, T(APP_NAME L" und alle Add-ons entfernen?", L"Remove " APP_NAME L" and all add-ons?"), APP_NAME, MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) != IDYES) return 0;
+    bool data = MessageBoxW(nullptr, T(L"Auch die Einstellungen löschen (Token, Geheimnis, hinterlegte PIN, Logs)?\nDas lässt sich nicht rückgängig machen.",
+                                L"Also delete the settings (token, secret, saved PIN, logs)?\nThis can\u2019t be undone."),
                             APP_NAME, MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND) == IDYES;
     stop_running();
     run_hidden(system_tool(L"schtasks.exe") + L"/Delete /F /TN " APP_NAME);
@@ -259,7 +261,7 @@ int uninstall() {
     std::error_code ec;
     fs::remove_all(install_dir(), ec);
     if (data) fs::remove_all(data_dir(), ec);
-    MessageBoxW(nullptr, ec ? L"Entfernt, einzelne Dateien blieben liegen." : APP_NAME L" wurde entfernt.", APP_NAME, MB_OK | MB_SETFOREGROUND);
+    MessageBoxW(nullptr, ec ? T(L"Entfernt, einzelne Dateien blieben liegen.", L"Removed, but some files were left behind.") : T(APP_NAME L" wurde entfernt.", APP_NAME L" has been removed."), APP_NAME, MB_OK | MB_SETFOREGROUND);
     return 0;
 }
 
@@ -269,7 +271,7 @@ int stop_app() {
     stop_running(true);
     for (int i = 0; i < 10 && host_running(); i++) Sleep(200);
     if (!host_running()) return 0;
-    MessageBoxW(nullptr, APP_NAME L" konnte nicht beendet werden.", APP_NAME, MB_ICONERROR | MB_SETFOREGROUND);
+    MessageBoxW(nullptr, T(APP_NAME L" konnte nicht beendet werden.", L"Couldn\u2019t quit " APP_NAME L"."), APP_NAME, MB_ICONERROR | MB_SETFOREGROUND);
     return 1;
 }
 
@@ -280,7 +282,8 @@ int start_app() {
         for (int i = 0; i < 25 && !host_running(); i++) Sleep(200);
     }
     if (host_running()) return 0;
-    MessageBoxW(nullptr, APP_NAME L" konnte nicht gestartet werden. Details stehen in C:\\ProgramData\\Poltergeist\\poltergeist.log.", APP_NAME, MB_ICONERROR | MB_SETFOREGROUND);
+    MessageBoxW(nullptr, T(APP_NAME L" konnte nicht gestartet werden. Details stehen in C:\\ProgramData\\Poltergeist\\poltergeist.log.",
+                           L"Couldn\u2019t start " APP_NAME L". Details are in C:\\ProgramData\\Poltergeist\\poltergeist.log."), APP_NAME, MB_ICONERROR | MB_SETFOREGROUND);
     return 1;
 }
 
@@ -305,9 +308,10 @@ static std::wstring version_line(const int (&old)[4]) {
     int now[4] = { APP_VERSION_NUM };
     int c = 0;
     for (int i = 0; i < 4 && !c; i++) c = old[i] < now[i] ? -1 : old[i] > now[i] ? 1 : 0;
-    if (c < 0) return L"Von Version " + version_text(old) + L" auf " + version_text(now) + L".\n";
-    if (!c) return L"Version " + version_text(now) + L" wird neu installiert.\n";
-    return L"Installiert ist die neuere Version " + version_text(old) + L". Mit „Aktualisieren“ wird sie durch " + version_text(now) + L" ersetzt.\n";
+    if (c < 0) return T(L"Von Version ", L"From version ") + version_text(old) + T(L" auf ", L" to ") + version_text(now) + L".\n";
+    if (!c) return L"Version " + version_text(now) + T(L" wird neu installiert.\n", L" will be reinstalled.\n");
+    return std::wstring(T(L"Installiert ist die neuere Version ", L"A newer version is installed: ")) + version_text(old)
+         + T(L". Mit „Aktualisieren“ wird sie durch ", L". \u201cUpdate\u201d replaces it with ") + version_text(now) + T(L" ersetzt.\n", L".\n");
 }
 
 // Fehlt die Datei sicher? "Zugriff verweigert" heißt: sie ist da (dieses Fenster hat keine Adminrechte und liest den Datenordner nicht)
@@ -336,13 +340,13 @@ static void start_install(HWND w) {
     if (g_need_ip) {
         GetWindowTextW(g_ip, ip, 64);
         if (!valid_ip(ip)) {
-            MessageBoxW(w, IP_ERROR, APP_NAME, MB_ICONINFORMATION);
+            MessageBoxW(w, ip_error(), APP_NAME, MB_ICONINFORMATION);
             SetFocus(g_ip);
             return;
         }
     }
     EnableWindow(g_ok, FALSE);
-    SetWindowTextW(g_text, L"Wird installiert…");
+    SetWindowTextW(g_text, T(L"Wird installiert…", L"Installing…"));
     UpdateWindow(w);
     std::wstring self = exe_path(), args = std::wstring(L"--install ") + ip;
     SHELLEXECUTEINFOW x = { sizeof x };
@@ -365,8 +369,10 @@ static void start_install(HWND w) {
     if (code == EXIT_NO_IP) {   // beim Aktualisieren: in der Config fehlt die Adresse
         g_need_ip = true;
         SetWindowTextW(g_text, missing(data_dir() + L"\\config.json")
-            ? L"Die Einstellungen (config.json) fehlen. Es wird ein neuer Token erzeugt, den du in Home Assistant neu eintragen musst. Bitte trage die Adresse von Home Assistant ein und wähle noch einmal „Aktualisieren“."
-            : L"Die gespeicherte Adresse von Home Assistant fehlt oder ist ungültig. Bitte trage sie ein und wähle noch einmal „Aktualisieren“.");
+            ? T(L"Die Einstellungen (config.json) fehlen. Es wird ein neuer Token erzeugt, den du in Home Assistant neu eintragen musst. Bitte trage die Adresse von Home Assistant ein und wähle noch einmal „Aktualisieren“.",
+                L"The settings (config.json) are missing. A new token will be created, which you\u2019ll need to enter in Home Assistant again. Please enter the Home Assistant address and choose \u201cUpdate\u201d again.")
+            : T(L"Die gespeicherte Adresse von Home Assistant fehlt oder ist ungültig. Bitte trage sie ein und wähle noch einmal „Aktualisieren“.",
+                L"The saved Home Assistant address is missing or invalid. Please enter it and choose \u201cUpdate\u201d again."));
         SetWindowPos(g_label, nullptr, px(24), px(150), 0, 0, SWP_NOSIZE | SWP_NOZORDER);   // unter den längeren Text
         SetWindowPos(g_ip, nullptr, px(24), px(174), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         for (HWND h : { g_label, g_ip }) ShowWindow(h, SW_SHOW);
@@ -375,26 +381,30 @@ static void start_install(HWND w) {
         return;
     }
     if (code == EXIT_BAD_CONFIG) {
-        SetWindowTextW(g_text, L"Die Einstellungsdatei (config.json im Datenordner) ist beschädigt. Es wurde nichts geändert. Bitte repariere oder lösche sie.");
+        SetWindowTextW(g_text, T(L"Die Einstellungsdatei (config.json im Datenordner) ist beschädigt. Es wurde nichts geändert. Bitte repariere oder lösche sie.",
+                                 L"The settings file (config.json in the data folder) is damaged. Nothing was changed. Please repair or delete it."));
         return;
     }
     if (code) {
         std::wstring tray = install_dir() + L"\\" APP_NAME L".exe";   // ein Fehlschlag nach dem Anhalten hat auch das Tray beendet
         if (GetFileAttributesW(tray.c_str()) != INVALID_FILE_ATTRIBUTES) ShellExecuteW(nullptr, L"open", tray.c_str(), nullptr, nullptr, SW_SHOWNORMAL);   // läuft es noch, beendet es sich sofort
-        SetWindowTextW(g_text, L"Nicht installiert. Die Installation braucht Administratorrechte: Bitte noch einmal versuchen und die Windows-Abfrage bestätigen.");
+        SetWindowTextW(g_text, T(L"Nicht installiert. Die Installation braucht Administratorrechte: Bitte noch einmal versuchen und die Windows-Abfrage bestätigen.",
+                                 L"Not installed. Installation needs administrator permissions: please try again and confirm the Windows prompt."));
         return;
     }
     g_done = true;
     // dieses Fenster hat keine Adminrechte, das Tray erbt also auch keine
     ShellExecuteW(nullptr, L"open", (install_dir() + L"\\" APP_NAME L".exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    SetWindowTextW(g_title, L"Fertig installiert");
-    SetWindowTextW(g_text, APP_NAME L" läuft und startet ab jetzt mit Windows.\n\nDas Symbol findest du unten rechts in der Taskleiste unter "
-                           L"„Ausgeblendete Symbole“ (kleiner Pfeil nach oben). Dort fügst du als Nächstes deine Add-ons hinzu.");
+    SetWindowTextW(g_title, T(L"Fertig installiert", L"Installation complete"));
+    SetWindowTextW(g_text, T(APP_NAME L" läuft und startet ab jetzt mit Windows.\n\nDas Symbol findest du unten rechts in der Taskleiste unter "
+                                 L"„Ausgeblendete Symbole“ (kleiner Pfeil nach oben). Dort fügst du als Nächstes deine Add-ons hinzu.",
+                             APP_NAME L" is running and will start with Windows from now on.\n\nYou\u2019ll find its icon at the bottom right of the taskbar under "
+                             L"\u201cShow hidden icons\u201d (small arrow pointing up). Add your add-ons from there next."));
     SetWindowPos(g_text, nullptr, 0, 0, px(420), px(120), SWP_NOMOVE | SWP_NOZORDER);
     for (HWND h : { g_label, g_ip, g_cancel }) ShowWindow(h, SW_HIDE);
     layout(w, 214);
     SendMessageW(g_ok, BCM_SETSHIELD, 0, FALSE);
-    SetWindowTextW(g_ok, L"Schließen");
+    SetWindowTextW(g_ok, T(L"Schließen", L"Close"));
     SetFocus(g_ok);
 }
 
@@ -407,9 +417,9 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (LOWORD(wp) == IDCANCEL) DestroyWindow(w);
         if (LOWORD(wp) == ID_REINSTALL) {   // schon installiert und läuft: die Knöpfe werden zu denen des Aktualisierens
             g_done = g_same = false;
-            SetWindowTextW(g_title, APP_NAME L" aktualisieren");
-            SetWindowTextW(g_ok, L"Neu installieren");
-            SetWindowTextW(g_cancel, L"Abbrechen");
+            SetWindowTextW(g_title, T(APP_NAME L" aktualisieren", L"Update " APP_NAME));
+            SetWindowTextW(g_ok, T(L"Neu installieren", L"Reinstall"));
+            SetWindowTextW(g_cancel, T(L"Abbrechen", L"Cancel"));
             SetWindowLongPtrW(g_cancel, GWLP_ID, IDCANCEL);
             SendMessageW(g_ok, BCM_SETSHIELD, 0, TRUE);
             start_install(w);
@@ -443,7 +453,7 @@ int run_setup_window() {
     g_need_ip = !update;
     // Programm fehlt, aber Einstellungsordner oder Add-ons sind da und config.json fehlt sicher: Token und Geheimnis werden neu erzeugt
     bool lost = !update && missing(data_dir() + L"\\config.json") && (!missing(data_dir()) || !missing(install_dir() + L"\\addons"));
-    int extra = lost ? 60 : 0;   // Platz für den längeren Text
+    int extra = lost ? 72 : 0;   // Platz für den längeren Text (deutsch: 5 Zeilen)
     int old[4];
     bool installed = update && installed_version(install_dir() + L"\\" APP_NAME L".exe", old);
     int now[4] = { APP_VERSION_NUM };
@@ -451,20 +461,22 @@ int run_setup_window() {
     RECT r = { 0, 0, px(468), px((update ? 198 : 268) + extra) };
     AdjustWindowRectExForDpi(&r, STYLE, FALSE, 0, g_dpi);
     int cx = r.right - r.left, cy = r.bottom - r.top;
-    HWND w = CreateWindowW(c.lpszClassName, APP_NAME L" einrichten", STYLE, (GetSystemMetrics(SM_CXSCREEN) - cx) / 2,
+    HWND w = CreateWindowW(c.lpszClassName, T(APP_NAME L" einrichten", APP_NAME L" Setup"), STYLE, (GetSystemMetrics(SM_CXSCREEN) - cx) / 2,
                            (GetSystemMetrics(SM_CYSCREEN) - cy) / 2, cx, cy, nullptr, nullptr, c.hInstance, nullptr);
-    g_title = add(w, L"STATIC", g_same ? APP_NAME L" ist installiert" : update ? APP_NAME L" aktualisieren" : APP_NAME L" installieren", 0, 24, 20, 420, 32, 0, g_big);
+    g_title = add(w, L"STATIC", g_same ? T(APP_NAME L" ist installiert", APP_NAME L" is installed") : update ? T(APP_NAME L" aktualisieren", L"Update " APP_NAME) : T(APP_NAME L" installieren", L"Install " APP_NAME), 0, 24, 20, 420, 32, 0, g_big);
     std::wstring line = installed ? version_line(old) : L"";
-    std::wstring body = g_same ? L"" APP_NAME L" " APP_VERSION L" ist schon installiert und läuft."
-        : update ? line + L"Die Adresse von Home Assistant, deine Einstellungen und Add-ons bleiben erhalten."
-        : std::wstring(L"Home Assistant kann danach Befehle an diesen PC schicken. Was der PC kann, bestimmst du mit Add-ons.") +
-          (lost ? L"\n\nDie Einstellungen (config.json) fehlen. Es werden ein neuer Token und ein neues Geheimnis erzeugt, die du in Home Assistant neu eintragen musst." : L"");
+    std::wstring body = g_same ? std::wstring(T(APP_NAME L" " APP_VERSION L" ist schon installiert und läuft.", APP_NAME L" " APP_VERSION L" is already installed and running."))
+        : update ? line + T(L"Die Adresse von Home Assistant, deine Einstellungen und Add-ons bleiben erhalten.", L"The Home Assistant address, your settings and add-ons will be kept.")
+        : std::wstring(T(L"Home Assistant kann danach Befehle an diesen PC schicken. Was der PC kann, bestimmst du mit Add-ons.",
+                         L"Home Assistant will then be able to send commands to this PC. What the PC can do depends on the add-ons you install.")) +
+          (lost ? T(L"\n\nDie Einstellungen (config.json) fehlen. Es werden ein neuer Token und ein neues Geheimnis erzeugt, die du in Home Assistant neu eintragen musst.",
+                    L"\n\nThe settings (config.json) are missing. A new token and a new secret will be created, which you\u2019ll need to enter in Home Assistant again.") : L"");
     g_text = add(w, L"STATIC", body.c_str(), SS_NOPREFIX, 24, 60, 420, update ? 80 : 44 + extra, 0, g_font);
-    g_label = add(w, L"STATIC", IP_LABEL, 0, 24, 118 + extra, 420, 22, 0, g_font);
+    g_label = add(w, L"STATIC", ip_label(), 0, 24, 118 + extra, 420, 22, 0, g_font);
     g_ip = add(w, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 24, 142 + extra, 200, 28, 100, g_font);
-    SendMessageW(g_ip, EM_SETCUEBANNER, TRUE, (LPARAM)IP_CUE);   // bleibt sichtbar, bis getippt wird
-    g_ok = add(w, L"BUTTON", g_same ? L"Schließen" : update ? L"Aktualisieren" : L"Installieren", WS_TABSTOP | BS_DEFPUSHBUTTON, 204, update ? 144 : 214 + extra, 120, 32, IDOK, g_font);
-    g_cancel = add(w, L"BUTTON", g_same ? L"Neu installieren" : L"Abbrechen", WS_TABSTOP, 332, update ? 144 : 214 + extra, 112, 32, g_same ? ID_REINSTALL : IDCANCEL, g_font);
+    SendMessageW(g_ip, EM_SETCUEBANNER, TRUE, (LPARAM)ip_cue());   // bleibt sichtbar, bis getippt wird
+    g_ok = add(w, L"BUTTON", g_same ? T(L"Schließen", L"Close") : update ? T(L"Aktualisieren", L"Update") : T(L"Installieren", L"Install"), WS_TABSTOP | BS_DEFPUSHBUTTON, 204, update ? 144 : 214 + extra, 120, 32, IDOK, g_font);
+    g_cancel = add(w, L"BUTTON", g_same ? T(L"Neu installieren", L"Reinstall") : T(L"Abbrechen", L"Cancel"), WS_TABSTOP, 332, update ? 144 : 214 + extra, 112, 32, g_same ? ID_REINSTALL : IDCANCEL, g_font);
     if (g_same) g_done = true;   // "Schließen" beendet nur das Fenster
     else SendMessageW(g_ok, BCM_SETSHIELD, 0, TRUE);
     if (update) for (HWND h : { g_label, g_ip }) ShowWindow(h, SW_HIDE);

@@ -20,6 +20,9 @@ std::wstring data_dir();                          // C:\ProgramData\Poltergeist,
 void set_data_dir(const std::wstring& dir);
 UINT_PTR data_tag();                               // je Datenordner ein Wert (Einzelstart von Fenster und Tray, auch mit --data)
 bool data_dir_custom();                           // wurde --data angegeben (Entwicklung/Test)?
+bool lang_de();                                   // Sprache der Oberfläche: Windows-Anzeigesprache des Benutzers, Deutsch (jede Region) oder sonst Englisch; mit --data erzwingt POLTERGEIST_LANG=de|en
+inline const wchar_t* T(const wchar_t* de, const wchar_t* en) { return lang_de() ? de : en; }
+std::wstring mtext(const Json& manifest, const char* key, const std::string& fallback = "");   // Text aus einem Manifest: "<key>_en" auf Englisch (fehlt es, gilt "<key>")
 bool read_file(const std::wstring& path, std::string& out);
 bool write_file(const std::wstring& path, const std::string& text);   // erst Nebendatei, dann ersetzen
 HANDLE lock_config(DWORD wait_ms = 5000);         // config.lock im Datenordner: nur einer ändert config.json (lesen, ändern, schreiben); nullptr = nicht bekommen

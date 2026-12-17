@@ -1,5 +1,7 @@
 """Tests des nativen Kerns: startet die echte Poltergeist.exe mit eigener Config und einem Test-Add-on auf Port 8798 (nur localhost).
-Vorher bauen: core\\build-native.ps1. Aufruf (im Ordner core/):  py -m unittest tests.test_native"""
+Vorher bauen: core\\build-native.ps1. Aufruf (im Ordner core/):  py -m unittest tests.test_native
+Die Oberfläche ist je nach Windows-Sprache deutsch oder englisch: Die Tests nageln sie auf Deutsch fest (POLTERGEIST_LANG=de, gilt nur mit --data);
+die englischen Tests setzen POLTERGEIST_LANG=en für das Tray selbst."""
 import ctypes
 import hashlib
 import http.client
@@ -18,6 +20,7 @@ from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+os.environ["POLTERGEIST_LANG"] = "de"
 BUILD = Path(os.environ["USERPROFILE"]) / "poltergeist-build"
 EXE = BUILD / "native" / "Poltergeist.exe"
 PORT = 8798
@@ -438,6 +441,98 @@ class Native(unittest.TestCase):
         texts = menu_texts()
         self.assertTrue({"Poltergeist läuft nicht", "Poltergeist starten"} <= set(texts) and "Poltergeist beenden" not in texts, texts)
 
+    def tray_en(self):   # Tray mit englischer Oberfläche (die Tests sonst: deutsch)
+        tray = subprocess.Popen([str(EXE), "--tray", "--data", str(self.data)], env={**os.environ, "POLTERGEIST_LANG": "en"})
+        self.addCleanup(tray.wait)
+        self.addCleanup(tray.kill)
+        return tray
+
+    def test_tray_meldungen_englisch_mit_einzahl_und_mehrzahl(self):
+        self.tray_en()
+        f = self.data / "tray.log"
+        text = lambda: f.read_text(encoding="utf-8") if f.exists() else ""
+        time.sleep(2)
+        files = lambda n, t: {f"{n}/addon.json": json.dumps({**MANIFEST, "title": t[0], "title_en": t[1]}), f"{n}/fake.exe": self.fake.read_bytes()}
+        self.zip("eins.zip", files("eins", ("Erstes", "First")))
+        self.assertTrue(self.wait_for(lambda: "Add-on added: First" in text(), 15), text() + self.log())
+        self.zip("eins.zip", files("eins", ("Erstes", "First")))
+        self.assertTrue(self.wait_for(lambda: "Add-on updated: First" in text(), 15), text() + self.log())
+        self.zip("zwei.zip", files("zwei", ("Zweites", "Second")))
+        self.zip("drei.zip", {"drei/addon.json": json.dumps({**MANIFEST, "title": "Drittes"}), "drei/fake.exe": self.fake.read_bytes()})   # von vor 0.6: ohne _en
+        self.assertTrue(self.wait_for(lambda: "Add-ons added: " in text(), 15), text() + self.log())
+        self.assertTrue(all(n in text() for n in ("Second", "Drittes")), text())
+        self.zip("quatsch.zip", {"x.txt": "x"})
+        self.assertTrue(self.wait_for(lambda: "Not a valid add-on: quatsch.zip" in text(), 15), text() + self.log())
+
+    def test_zweiter_start_meldet_sich_englisch(self):
+        self.tray_en()
+        time.sleep(1)
+        self.assertEqual(subprocess.run([str(EXE), "--tray", "--data", str(self.data)], timeout=10, env={**os.environ, "POLTERGEIST_LANG": "en"}).returncode, 0)
+        self.assertTrue(self.wait_for(lambda: "Poltergeist is already running. Its icon is in the notification area." in self.tray_log()), self.tray_log())
+
+    def test_tray_menue_englisch_und_add_on_ohne_en_bleibt_deutsch(self):
+        pin = self.dir / "pin.bin"
+        self.write_addon(self.addons / "sperre", {**MANIFEST, "title": "Sperre", "title_en": "Lock", "setup": "Hinterlegen\u2026", "setup_en": "Set it\u2026",
+                                                  "setup_again": "\u00c4ndern\u2026", "setup_again_en": "Change it\u2026", "setup_file": "pin_file", "defaults": {"pin_file": str(pin)}})
+        self.write_addon(self.addons / "alt", {**MANIFEST, "title": "Alt", "setup": "Einrichten\u2026"})   # von vor 0.6: kein _en
+        self.tray_en()
+        texts = self.menu_texts_of_tray()
+        self.assertEqual(texts, ["Poltergeist is running", "   Alt: Einrichten\u2026", "   fake", "   Lock: Set it\u2026", "", "Add add-on\u2026", "Open add-on folder", "",
+                                 "Copy connection code", "For YAML", "Settings\u2026", "", "Quit Poltergeist"])
+        pin.write_bytes(b"x")
+        self.assertIn("   Lock: Change it\u2026", self.menu_texts_of_tray())
+        self.stop()
+        if self.wait_for(lambda: not host_mutex()):   # der Test-Host ist weg: nur wenn kein echter Host läuft
+            texts = self.menu_texts_of_tray()
+            self.assertEqual((texts[0], texts[-1]), ("Poltergeist is not running", "Start Poltergeist"))
+
+    def menu_texts_of_tray(self):   # Menü des (einzigen) Tray-Prozesses dieses Tests: die Beschriftungen, Trennlinien als ""
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        W, H, L = wintypes.HWND, wintypes.HMENU, wintypes.LPARAM
+        u.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(wintypes.BOOL, W, L), L]
+        u.GetClassNameW.argtypes = [W, wintypes.LPWSTR, ctypes.c_int]
+        u.IsWindowVisible.argtypes = [W]
+        u.GetWindowThreadProcessId.argtypes = [W, ctypes.POINTER(wintypes.DWORD)]
+        u.PostMessageW.argtypes = [W, wintypes.UINT, wintypes.WPARAM, L]
+        u.SendMessageW.argtypes = [W, wintypes.UINT, wintypes.WPARAM, L]
+        u.SendMessageW.restype = L
+        u.GetMenuItemCount.argtypes = [H]
+        u.GetMenuStringW.argtypes = [H, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
+
+        def windows(cls):
+            found = []
+
+            @ctypes.WINFUNCTYPE(wintypes.BOOL, W, L)
+            def each(w, _):
+                pid, name = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
+                u.GetWindowThreadProcessId(w, ctypes.byref(pid))
+                u.GetClassNameW(w, name, 64)
+                if pid.value in pids and name.value == cls and (cls != "#32768" or u.IsWindowVisible(w)):
+                    found.append(w)
+                return True
+            u.EnumWindows(each, 0)
+            return found
+        pids = self.tray_pids()
+        self.assertTrue(self.wait_for(lambda: windows("Poltergeist.Tray"), 10))
+        tw = windows("Poltergeist.Tray")
+        u.PostMessageW(tw[0], 0x8001, 0, 0x0205)   # WM_TRAY, WM_RBUTTONUP
+        self.assertTrue(self.wait_for(lambda: windows("#32768"), 10))
+        hmenu = H(u.SendMessageW(windows("#32768")[0], 0x01E1, 0, 0))   # MN_GETHMENU
+        texts = []
+        for i in range(u.GetMenuItemCount(hmenu)):
+            buf = ctypes.create_unicode_buffer(256)
+            u.GetMenuStringW(hmenu, i, buf, 256, 0x400)
+            texts.append(buf.value)
+        u.PostMessageW(tw[0], 0x001F, 0, 0)   # WM_CANCELMODE schließt das Menü
+        self.assertTrue(self.wait_for(lambda: not windows("#32768"), 10))
+        return texts
+
+    def tray_pids(self):   # nur Tray-Prozesse mit dem Datenordner dieses Tests (das echte Tray des Nutzers bleibt außen vor)
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='Poltergeist.exe'\" | "
+                              "Where-Object { $_.CommandLine -like '*--tray*' -and $_.CommandLine -like '*' + $env:PG_DATA + '*' } | ForEach-Object { $_.ProcessId }"],
+                             capture_output=True, text=True, env={**os.environ, "PG_DATA": str(self.data)}).stdout.split()
+        return {int(x) for x in out}
+
     def tray_log(self):
         f = self.data / "tray.log"
         return f.read_text(encoding="utf-8") if f.exists() else ""
@@ -519,7 +614,7 @@ class Native(unittest.TestCase):
         i = self.info()
         self.assertEqual(list(i), ["id", "name", "version", "mac", "addons"])
         self.assertTrue(re.fullmatch("[0-9a-f]{32}", i["id"]), i["id"])
-        self.assertEqual((i["name"], i["version"]), (os.environ["COMPUTERNAME"], "0.5.1"))
+        self.assertEqual((i["name"], i["version"]), (os.environ["COMPUTERNAME"], "0.6.0"))
         self.assertTrue(all(re.fullmatch("([0-9a-f]{2}:){5}[0-9a-f]{2}", m) for m in i["mac"]), i["mac"])
         self.assertEqual(i["id"], machine_id())
         self.assertNotIn("id", self.config())   # die Kennung kommt nicht aus der Config
