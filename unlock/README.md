@@ -3,8 +3,9 @@
 Tippt die Windows-Hello-**PIN** auf den Sperrbildschirm, wenn Home Assistant es anfordert. Natives C++-Add-on (`unlock.exe`), läuft nur beim
 Aufruf als SYSTEM, auch vor dem Login. Standardmäßig **aus**; Einschalten geschieht beim Hinterlegen der PIN.
 
-**Status:** Auf dem Entwicklungs-PC bestätigt (2026-12-13): PIN über das Tray mit Adminrechten hinterlegen und danach mit dem neuen `unlock.exe`
-entsperren. Nicht geprüft: Entsperren aus Kaltstart, aus Standby und bei ausgeschaltetem Monitor, andere Anmeldeoptionen als PIN.
+**Status:** Getestet unter Windows 11 Home (10.0.26200) mit Microsoft-Konto und Windows-Hello-PIN als Standardanmeldung: PIN über das Tray hinterlegen und danach
+entsperren. Die Tasten kommen nur an, wenn der Eingabe-Desktop `Winlogon` ist; es gibt genau einen Versuch, weil eine falsche PIN für die Windows-Hello-Sperre zählt.
+Nicht geprüft: Entsperren aus Kaltstart, aus Standby und bei ausgeschaltetem Monitor, andere Anmeldeoptionen als PIN.
 
 ## Dateien
 
