@@ -2,6 +2,7 @@
 
 Add-on `gw2` für [Poltergeist](../README.md): `POST /gw2/start` startet `Gw2-64.exe`, klickt im Launcher per
 Bilderkennung (OpenCV Template Matching) "Anmelden" und "Spielen". Bedient wird nur der **Launcher**, im Spiel selbst wird nichts automatisiert.
+**Der Launcher muss auf Deutsch eingestellt sein:** Die Vorlagen in `images/` zeigen die deutschen Knöpfe "Anmelden" und "Spielen". Auch mit englischer Poltergeist-Oberfläche ändert sich daran nichts.
 Der PC muss angemeldet und entsperrt sein (dafür gibt es `unlock`). Auf dem Entwicklungs-PC bestätigt (Start über den HA-Button).
 
 | Datei | Zweck |

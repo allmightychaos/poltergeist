@@ -4,9 +4,9 @@
   "exe": "gw2.exe",
   "defaults": {"enabled": true, "gw2_exe": "C:\\Program Files\\Guild Wars 2\\Gw2-64.exe", "images_dir": "images", "threshold": 0.80, "login_timeout": 120, "play_timeout": 180},
   "settings": [
-    {"key": "gw2_exe", "label": "Programmdatei von Guild Wars 2 (Gw2-64.exe)", "type": "file"},
-    {"key": "login_timeout", "label": "Wartezeit auf den Launcher (Sekunden)", "min": 10, "max": 400},
-    {"key": "play_timeout", "label": "Wartezeit auf „Spielen“ nach Login (Sekunden)", "min": 10, "max": 400}
+    {"key": "gw2_exe", "label": "Programmdatei von Guild Wars 2 (Gw2-64.exe)", "label_en": "Guild Wars 2 program file (Gw2-64.exe)", "type": "file"},
+    {"key": "login_timeout", "label": "Wartezeit auf den Launcher (Sekunden)", "label_en": "Wait for the launcher (seconds)", "min": 10, "max": 400},
+    {"key": "play_timeout", "label": "Wartezeit auf „Spielen“ nach Login (Sekunden)", "label_en": "Wait for the Play button after login (seconds)", "min": 10, "max": 400}
   ],
   "actions": {"start": {"run_as": "user", "title": "Spiel starten", "title_en": "Start game", "icon": "mdi:gamepad-variant"}, "diag": {"run_as": "user", "hidden": true}},
   "status": {"running": {"process": "Gw2-64.exe"}},
