@@ -614,7 +614,7 @@ class Native(unittest.TestCase):
         i = self.info()
         self.assertEqual(list(i), ["id", "name", "version", "mac", "addons"])
         self.assertTrue(re.fullmatch("[0-9a-f]{32}", i["id"]), i["id"])
-        self.assertEqual((i["name"], i["version"]), (os.environ["COMPUTERNAME"], "0.6.0"))
+        self.assertEqual((i["name"], i["version"]), (os.environ["COMPUTERNAME"], "0.6.1"))
         self.assertTrue(all(re.fullmatch("([0-9a-f]{2}:){5}[0-9a-f]{2}", m) for m in i["mac"]), i["mac"])
         self.assertEqual(i["id"], machine_id())
         self.assertNotIn("id", self.config())   # die Kennung kommt nicht aus der Config

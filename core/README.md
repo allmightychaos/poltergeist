@@ -3,7 +3,7 @@
 Kleines Windows-Programm, über das Home Assistant (HA) einen PC bedient. Es kann selbst nichts, alle Funktionen kommen als Add-ons:
 `unlock` (entsperren), `power` (herunterfahren, Standby, abmelden), `powerplan` (Energieplan), `gw2` (Spiel starten).
 
-Nativ in C++ ohne Abhängigkeiten, eine exe (ca. 0,4 MB), im Leerlauf rund 7 MB RAM für beide Prozesse (0.4; der Host allein braucht seit 0.5 mit den Meldungen an HA 10 bis 13 MB) und 0 % CPU.
+Nativ in C++ ohne Abhängigkeiten, eine exe (ca. 0,4 MB), im Leerlauf rund 10 bis 13 MB RAM für den Host (mit den Meldungen an HA) und 0 % CPU.
 
 ## Aufbau
 
@@ -219,7 +219,7 @@ script:
       - action: rest_command.poltergeist_gw2_start
 ```
 
-**Aufwecken und Netzwerkkarte:** Home Assistant fragt den PC regelmäßig ab (alle 60 s, ohne Antwort alle 15 s). Manche Netzwerkkarten wecken den PC aus dem Standby, wenn solche Pakete eintreffen. Abhilfe: Geräte-Manager → Netzwerkadapter → Karte → Energieverwaltung → "Nur Magic Packet kann Computer aus dem Ruhezustand aktivieren". Noch nicht auf dem PC des Entwicklers getestet.
+**Aufwecken und Netzwerkkarte:** Home Assistant fragt den PC regelmäßig ab (alle 60 s, ohne Antwort alle 15 s). Manche Netzwerkkarten wecken den PC aus dem Standby, wenn solche Pakete eintreffen. Abhilfe: Geräte-Manager → Netzwerkadapter → Karte → Energieverwaltung → "Nur Magic Packet kann Computer aus dem Ruhezustand aktivieren". Nicht getestet.
 
 **Unverifiziert (in HA zu prüfen):** dass `rest_command` die Antwort per `response_variable` liefert (`.status`, `.content`), dass
 `continue_on_error` bei Verbindungsfehlern greift und ob `rest_command` bei HTTP 403/429 die Antwort zurückgibt oder einen Fehler wirft.
