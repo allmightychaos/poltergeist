@@ -1,7 +1,6 @@
-# powerplan – Windows-Energieplan umschalten (Plugin für Poltergeist)
+# powerplan – Windows-Energieplan umschalten (Add-on für Poltergeist)
 
-**Status:** Nativ in C++ (`native/`). Umschalten mit der Python-Fassung vom Nutzer bestätigt (2026-12-13); nativ bisher nur Pläne gelesen
-und den bereits aktiven Plan gesetzt. In HA noch nicht getestet.
+**Status:** Nativ in C++ (`native/`). Umschalten über die Auswahl in Home Assistant ist auf dem PC bestätigt.
 
 - `POST /powerplan/set` mit `{"plan": "high"}` → `200 {"status": "ok", "active": "high"}`, unbekannter Plan → `400` mit der Liste.
 - `GET /status` → `plugins.powerplan`: `active` und `plans` (`id`, `name`).
@@ -9,7 +8,7 @@ und den bereits aktiven Plan gesetzt. In HA noch nicht getestet.
 Kurznamen: `high` (Höchstleistung), `balanced` (Ausbalanciert), `saver` (Energiesparmodus). Eigene Pläne über ihre GUID.
 Einzige Einstellung: `enabled` (Standard `true`).
 
-## Home Assistant (in HA noch nicht getestet)
+## Home Assistant
 
 Auswahl mit Anzeige des aktiven Plans:
 
