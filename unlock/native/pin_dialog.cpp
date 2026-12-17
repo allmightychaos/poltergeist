@@ -12,6 +12,20 @@ static HWND g_pin, g_again, g_hint;
 static int g_dpi = 96, g_result = 1;
 static int px(int v) { return MulDiv(v, g_dpi, 96); }
 
+// Sprache: Windows-Anzeigesprache des Benutzers (Deutsch, jede Region; sonst Englisch). Zum Testen erzwingt POLTERGEIST_LANG=de|en die Sprache,
+// aber nur, wenn die PIN-Datei nicht im echten Datenordner (ProgramData\Poltergeist) liegt.
+static const wchar_t* T(const wchar_t* de, const wchar_t* en) {
+    static int german = -1;
+    if (german < 0) {
+        wchar_t lang[8] = L"", file[512] = L"", data[512] = L"";
+        bool test = GetEnvironmentVariableW(L"POLTERGEIST_LANG", lang, 8) && (!wcscmp(lang, L"de") || !wcscmp(lang, L"en"));
+        DWORD n = GetEnvironmentVariableW(L"SET_PIN_FILE", file, 512), d = GetEnvironmentVariableW(L"ProgramData", data, 512);
+        if (test && d && d < 480 && n && n < 512 && wcslen(file) > wcslen(data) + 12 && !_wcsnicmp(file, data, wcslen(data)) && !_wcsnicmp(file + wcslen(data), L"\\Poltergeist\\", 13)) test = false;
+        german = test ? !wcscmp(lang, L"de") : PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_GERMAN;
+    }
+    return german ? de : en;
+}
+
 // Erst Nebendatei mit den engen Rechten, dann ersetzen: Bei einem Fehler bleibt die alte PIN erhalten
 static bool save(const wchar_t (&pin)[16], int len) {
     wchar_t path[512] = L"";
@@ -56,9 +70,9 @@ static void submit(HWND w) {
     bool digits = len >= 4 && len <= 12;
     for (int i = 0; i < len; i++) if (pin[i] < L'0' || pin[i] > L'9') digits = false;
     const wchar_t* error = nullptr;
-    if (!digits) error = L"Die PIN muss aus 4 bis 12 Ziffern bestehen.";
-    else if (wcscmp(pin, again)) error = L"Die beiden Eingaben sind verschieden.";
-    else if (!save(pin, len)) error = L"Die PIN konnte nicht gespeichert werden.";
+    if (!digits) error = T(L"Die PIN muss aus 4 bis 12 Ziffern bestehen.", L"The PIN must be 4 to 12 digits.");
+    else if (wcscmp(pin, again)) error = T(L"Die beiden Eingaben sind verschieden.", L"The two entries don\u2019t match.");
+    else if (!save(pin, len)) error = T(L"Die PIN konnte nicht gespeichert werden.", L"The PIN couldn\u2019t be saved.");
     SecureZeroMemory(pin, sizeof pin);
     SecureZeroMemory(again, sizeof again);
     if (error) {
@@ -102,7 +116,7 @@ int pin_dialog() {
     RECT r = { 0, 0, px(408), px(244) };
     AdjustWindowRectExForDpi(&r, style, FALSE, WS_EX_TOPMOST, g_dpi);
     int cx = r.right - r.left, cy = r.bottom - r.top;
-    HWND w = CreateWindowExW(WS_EX_TOPMOST, c.lpszClassName, L"Windows-PIN hinterlegen", style, (GetSystemMetrics(SM_CXSCREEN) - cx) / 2,
+    HWND w = CreateWindowExW(WS_EX_TOPMOST, c.lpszClassName, T(L"Windows-PIN hinterlegen", L"Set Windows Hello PIN"), style, (GetSystemMetrics(SM_CXSCREEN) - cx) / 2,
                              (GetSystemMetrics(SM_CYSCREEN) - cy) / 2, cx, cy, nullptr, nullptr, c.hInstance, nullptr);
     if (!w) return 1;
     HFONT font = CreateFontW(-px(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
@@ -113,15 +127,15 @@ int pin_dialog() {
         return h;
     };
     const DWORD field = WS_TABSTOP | ES_PASSWORD | ES_NUMBER | ES_AUTOHSCROLL;
-    add(L"STATIC", L"Mit dieser PIN entsperrt sich der PC auf Befehl. Sie wird verschlüsselt gespeichert und verlässt den PC nicht.", 0, 24, 16, 360, 44, 0);
-    add(L"STATIC", L"Windows-PIN:", 0, 24, 74, 120, 22, 0);
+    add(L"STATIC", T(L"Mit dieser PIN entsperrt sich der PC auf Befehl. Sie wird verschlüsselt gespeichert und verlässt den PC nicht.", L"The PC uses this PIN to unlock itself on command. It is stored encrypted and never leaves the PC."), 0, 24, 16, 360, 44, 0);
+    add(L"STATIC", T(L"Windows-PIN:", L"Windows Hello PIN:"), 0, 24, 74, 120, 22, 0);
     g_pin = add(L"EDIT", L"", field, 150, 70, 160, 28, 100);
-    add(L"STATIC", L"Wiederholen:", 0, 24, 110, 120, 22, 0);
+    add(L"STATIC", T(L"Wiederholen:", L"Repeat:"), 0, 24, 110, 120, 22, 0);
     g_again = add(L"EDIT", L"", field, 150, 106, 160, 28, 101);
     g_hint = add(L"STATIC", L"", 0, 24, 148, 360, 22, 102);
     for (HWND e : { g_pin, g_again }) SendMessageW(e, EM_SETLIMITTEXT, 12, 0);
-    add(L"BUTTON", L"Speichern", WS_TABSTOP | BS_DEFPUSHBUTTON, 144, 192, 120, 32, IDOK);
-    add(L"BUTTON", L"Abbrechen", WS_TABSTOP, 272, 192, 112, 32, IDCANCEL);
+    add(L"BUTTON", T(L"Speichern", L"Save"), WS_TABSTOP | BS_DEFPUSHBUTTON, 144, 192, 120, 32, IDOK);
+    add(L"BUTTON", T(L"Abbrechen", L"Cancel"), WS_TABSTOP, 272, 192, 112, 32, IDCANCEL);
     ShowWindow(w, SW_SHOWNORMAL);
     SetForegroundWindow(w);
     SetFocus(g_pin);
