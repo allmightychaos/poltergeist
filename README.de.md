@@ -20,7 +20,7 @@
 
 ## Merkmale
 
-- **Sparsam:** im Leerlauf rund 7 MB RAM und keine messbare CPU-Last (Host und Tray zusammen, auf einem PC gemessen). Eine exe von rund 0,4 MB, geschrieben in C++.
+- **Sparsam:** im Leerlauf rund 10 bis 13 MB RAM für den Host und keine messbare CPU-Last (auf einem PC gemessen). Eine exe von rund 0,4 MB, geschrieben in C++.
 - **Keine Cloud:** Home Assistant spricht direkt über dein lokales Netz mit dem PC.
 - **Add-ons:** Der Kern kann selbst nichts. Jede Funktion ist ein Add-on (Zip), das du über das Tray installierst, ohne Neustart.
 - **Entsperren am Sperrbildschirm** mit deiner Windows-Hello-PIN, die verschlüsselt gespeichert wird und den PC nie verlässt.

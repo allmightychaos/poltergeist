@@ -20,7 +20,7 @@ English · [Deutsch](README.de.md)
 
 ## Features
 
-- **Light on resources:** about 7 MB RAM and no measurable CPU while idle (host and tray together, measured on one PC). One exe of about 0.4 MB, written in C++.
+- **Light on resources:** about 10 to 13 MB RAM for the host and no measurable CPU while idle (measured on one PC). One exe of about 0.4 MB, written in C++.
 - **No cloud:** Home Assistant talks to the PC directly over your local network.
 - **Add-ons:** the core can do nothing by itself. Every function is an add-on (a zip) that you install from the tray, no restart needed.
 - **Unlock from the lock screen** with your Windows Hello PIN, which is stored encrypted and never leaves the PC.

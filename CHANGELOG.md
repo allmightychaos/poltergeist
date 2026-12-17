@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.6.1 – in Arbeit
+
+- Aufgeräumt: alte Namen und Dateien aus der Zeit vor Poltergeist entfernt, gw2-Paket heißt `poltergeist_gw2`.
+
 ## 0.6.0 – 2026-12-17
 
 - Die ganze sichtbare Oberfläche gibt es auf Deutsch und Englisch, nach der Windows-Anzeigesprache des Benutzers (`GetUserDefaultUILanguage`, einmal beim Start): Deutsch in jeder Region → Deutsch, alles andere → Englisch. Keine Sprachauswahl. Umfang: Tray-Menü und Meldungen, Setup- und Einstellungsfenster, Beenden-/Deinstallieren-Dialoge, Dateiauswahl, Fehlermeldungen, PIN-Fenster von `unlock`. Die deutschen Texte sind unverändert, nur der Platz für den Hinweis im Setup bei fehlender `config.json` ist größer (der letzte Satz war abgeschnitten). Logs, Kommentare und HTTP-Antworten bleiben wie sie sind. Keine Ressourcendateien: eine Hilfsfunktion `T(deutsch, englisch)` an der Stelle.
