@@ -105,4 +105,6 @@ Windows Settings → Apps → Poltergeist → Uninstall. It asks whether to also
 
 ## License
 
-[GPL-3.0](LICENSE).
+Copyright (C) 2026 allmightychaos. Licensed under the [GPL-3.0](LICENSE), without any warranty.
+
+Poltergeist has been developed privately since October 2026; this repository is a cleaned, freshly created version, so its public history is short.

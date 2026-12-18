@@ -107,4 +107,6 @@ Windows-Einstellungen → Apps → Poltergeist → Deinstallieren. Es fragt, ob 
 
 ## Lizenz
 
-[GPL-3.0](LICENSE).
+Copyright (C) 2026 allmightychaos. Lizenziert unter der [GPL-3.0](LICENSE), ohne jede Gewährleistung.
+
+Poltergeist wird seit Oktober 2026 privat entwickelt; dieses Repository ist eine bereinigte, neu angelegte Fassung, deshalb ist die öffentliche Historie kurz.
