@@ -4,7 +4,7 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
-## 0.7.0 – in Arbeit
+## 0.7.0 – 2026-12-18
 
 - **Auto-Updates, nur auf Klick**. Der Host startet 10 min nach dem Start, dann alle 24 h und auf Anforderung (Tray "Nach Updates suchen") den Hilfsprozess `--update-check`, der als einziger WinHTTP lädt (verzögert; Host-RAM unverändert) und `releases/latest` von `allmightychaos/poltergeist` abfragt (Vorabversionen nur mit `update_channel: "pre"`). Ergebnis: `update-check.json` im Datenordner und `public\update.json` für das Tray (einziger Teil des Datenordners, den Benutzer lesen dürfen).
 - Melden: Tray-Benachrichtigung einmal je Version, Menüpunkte "Update auf X installieren" und "Nach Updates suchen" (deutsch/englisch), `update` in `/status` und `/info`. Das Tray startet sich selbst neu, wenn sich seine exe geändert hat.
@@ -14,7 +14,7 @@
 - Härtung nach unabhängiger Prüfung: (1) Zurückrollen prüft jedes Ergebnis, beendet Prozesse aus den Add-on-Ordnern, wiederholt und räumt bei einem Fehlschlag nicht auf (`failed`/`rollback_failed`, Anleitung in der README); (2) beim Start des Hosts werden Reste eines abgestürzten Austauschs zuerst zurückgestellt, ein hängender Stand `running` wird `failed`/`interrupted`; (3) während der Installation lehnt der Host Aktionen mit `409 {"error":"updating"}` ab und startet kein `status_command` (letzter Wert); (4) die neue exe muss vor dem Tausch `--selftest` bestehen, das Log nennt, ob der Hilfsprozess aus dem Job ausgebrochen ist; (5) `read_file` scheitert bei Dateien über 1 MB statt still abzuschneiden, die Nebendatei wird per Handle gehasht; (6) vorab angelegte Ereignisse fremder Besitzer werden nicht benutzt, Abweisungen über das Ereignis höchstens alle 30 s; (7) `kill_image` nur in Sitzung 0; (8) Download-Adressen ohne Groß-/Kleinschreibung verglichen; (9) der Host-Prozess wird per Handle mit Startzeit und Programmpfad geprüft; (10) `--update-apply` löscht ohne lesbare Config oder außerhalb von `updates\` nichts; (11) `DisplayVersion` im Uninstall-Eintrag wird aktualisiert; (12) das Tray gibt die Beobachtung von `public\` nie auf; (13) zweiter, offline aufbewahrter Ersatzschlüssel (jede der beiden Signaturen gilt), das Signierwerkzeug des Herausgebers schützt den Schlüssel per Passwort (AES-256) und prüft vor dem Signieren Tag, Versionsmarkierung, `version.h` und Schlüssel.
 - Version 0.7.0, neue Tests `core/tests/test_update.py`. HA-Integration 0.7.0: siehe das CHANGELOG von https://github.com/allmightychaos/poltergeist-ha.
 
-## 0.6.1 – in Arbeit
+## 0.6.1 – 2026-12-17 (in 0.7.0 enthalten, ohne eigenes Release)
 
 - Aufgeräumt: alte Namen und Dateien aus der Zeit vor Poltergeist entfernt, gw2-Paket heißt `poltergeist_gw2`.
 
