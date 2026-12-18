@@ -165,6 +165,7 @@ def newkey(name):
     return d, (d / "public.hex").read_text().strip()
 
 
+@unittest.skipUnless((ROOT / "intern").exists(), "intern/ fehlt (Signierskripte gibt es nur im Arbeitsrepo)")
 @unittest.skipUnless(EXE.exists(), "Poltergeist.exe nicht gebaut")
 class Update(unittest.TestCase):
     @classmethod
@@ -705,6 +706,7 @@ class Update(unittest.TestCase):
         (self.inst / "addons" / "neu.txt").write_text("x")   # irgendeine Änderung im Add-on-Ordner weckt das Tray: es setzt die Beobachtung neu an
         self.assertTrue(self.wait_for(lambda: "Update verfügbar: Poltergeist 0.7.1 ist verfügbar" in text(), 15), text())
 
+@unittest.skipUnless((ROOT / "intern").exists(), "intern/ fehlt (Signierskripte gibt es nur im Arbeitsrepo)")
 class KeyTools(unittest.TestCase):
     """intern/protect-update-key.ps1 und die Prüfungen von intern/sign-release.ps1: nur mit Testschlüsseln und Testpasswort in einem Scratch-Ordner.
     Das Passwort per Parameter gibt es nur mit -TestModus; der echte Schlüssel wird nie berührt."""

@@ -1,4 +1,4 @@
-// Auto-Updates (Konzept: docs/AUTO-UPDATE.md). Installiert wird nur auf Klick, nie von selbst.
+// Auto-Updates. Installiert wird nur auf Klick, nie von selbst.
 //   Host      update_start(): ein Thread wartet ohne Polling auf die Ereignisse "Prüfen" und "Installieren" und auf den Tageszeitpunkt.
 //   --update-check          Hilfsprozess (nur er lädt WinHTTP): fragt die Releases ab und schreibt update-check.json im Datenordner.
 //   --update-apply ORDNER PID STARTZEIT   Hilfsprozess als SYSTEM: lädt herunter, prüft die Signatur, lässt die neue exe einen Selbsttest

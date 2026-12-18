@@ -83,7 +83,7 @@ Der PC meldet Änderungen selbst, damit Home Assistant nicht nur abfragen muss (
 
 ## Updates (seit 0.7)
 
-Poltergeist prüft die GitHub-Releases und meldet neue Versionen. **Installiert wird nur auf Klick**, nie von selbst. Konzept und Begründungen: `docs/AUTO-UPDATE.md`.
+Poltergeist prüft die GitHub-Releases und meldet neue Versionen. **Installiert wird nur auf Klick**, nie von selbst.
 
 - **Prüfen:** 10 min nach dem Start des Hosts, dann alle 24 h, und mit Tray → "Nach Updates suchen". Der Host startet dafür kurz `Poltergeist.exe --update-check`; nur dieser Hilfsprozess lädt WinHTTP, der Host bleibt so klein wie vorher. Quelle fest im Code: `releases/latest` von `allmightychaos/poltergeist`. Vorabversionen nur mit `"update_channel": "pre"` in `config.json`.
 - **Melden:** Tray-Benachrichtigung einmal je neuer Version und Menüpunkt "Update auf X installieren"; `update` in `/status` und `/info` (`installed`, `latest`, `available`, `notes_url`, `checked`, `error`, `state`, `result`); in Home Assistant die Update-Entität der Integration 0.7.
@@ -97,18 +97,6 @@ Poltergeist prüft die GitHub-Releases und meldet neue Versionen. **Installiert 
 `Rename-Item "C:\Program Files\Poltergeist\Poltergeist.exe.alt" "Poltergeist.exe"` (eine vorhandene kaputte `Poltergeist.exe` vorher löschen oder umbenennen), danach liegt ein Add-on-Ordner noch in `addons\.update-alt\<Name>`,
 und `addons\<Name>` fehlt oder ist neu: den Ordner `addons\<Name>` löschen und den aus `.update-alt` zurückverschieben. Dann `Poltergeist.exe --start` (oder Neustart des PCs). Das Log: `C:\ProgramData\Poltergeist\poltergeist.log`, Zeilen mit `[update]`.
 Im Zweifel das Setup einer früheren Version noch einmal ausführen: es behält Einstellungen, Token und PIN.
-
-**Ein Release signieren** (nur der Herausgeber; der private Schlüssel liegt in `%USERPROFILE%\poltergeist-sicherung\update-key\` und nie im Repo, mit `intern\protect-update-key.ps1` per Passwort verschlüsselt):
-1. Alle Release-Dateien in einen Ordner legen: `Poltergeist-Setup.exe` (gebaut **ohne** `-TestVersion`) und die Add-on-Zips (`unlock.zip`, `power.zip`, …; der Name ist `<Add-on>.zip`).
-2. `powershell -NoProfile -File intern\sign-release.ps1 -Dir <Ordner> -Tag v<Version>` (Passwortabfrage) erzeugt `SHA256SUMS` und `SHA256SUMS.sig` und prüft die Signatur mit dem öffentlichen Schlüssel gegen. Vorher prüft es: Versionsmarkierung der exe = Tag = `version.h` (eine `-TestVersion`-exe wird nie signiert) und die Schlüssel in `update.cpp` und in der exe.
-3. Alle Dateien einschließlich `SHA256SUMS` und `SHA256SUMS.sig` an das GitHub-Release hängen. Fehlt eine der beiden, meldet kein PC das Release als Update.
-Neues Schlüsselpaar (nur bei Verlust, siehe unten): `intern\new-update-key.ps1`; den öffentlichen Teil als `PUBKEY_HEX` oder `PUBKEY2_HEX` in `core/native/update.cpp` eintragen.
-
-**Notfallplan und Release-Checkliste** (Einzelheiten: `docs/AUTO-UPDATE.md`):
-- *Tag = Markierung:* der Tag `v<Version>` ist genau `APP_VERSION` aus `version.h`; Build ohne `-TestVersion`; dann `sign-release.ps1 -Tag …`; Release erst nach dem Hochladen von `SHA256SUMS` und `SHA256SUMS.sig` veröffentlichen.
-- *Ersatzschlüssel:* `update-key-ersatz\` (zweiter öffentlicher Schlüssel in der exe, gilt allein) gehört **offline auf einen USB-Stick** (dort mit `protect-update-key.ps1 -Dir <Stick-Ordner>` verschlüsseln), nicht auf den Entwicklungs-PC.
-- *Alltagsschlüssel weg oder gestohlen:* nicht mehr benutzen; Release mit dem Ersatzschlüssel signieren, dessen exe ein neues Alltagsschlüssel-Paar enthält; GitHub-Konto und Tags prüfen. Sind beide weg: neue exe mit zwei neuen Schlüsseln, einmal von Hand installieren.
-- *GitHub:* 2FA (Hardware-Schlüssel), geschützte Tags (`v*`), Releases nur vom Besitzer.
 
 Nur mit `--data` (Tests) gelten die Einstellungen `update_url` (statt GitHub, auch http), `update_pubkey` und `update_pubkey2` (statt der einkompilierten Schlüssel), `update_check_delay`, `update_check_interval`, `update_ack_seconds`, `update_test_no_ack` (der neue Host meldet sich nicht: löst das Zurückrollen aus) und `update_strict_owner` (auch der eigene Besitzer eines vorab angelegten Ereignisses gilt als fremd).
 Eine Testversion der exe baut `build-native.ps1 -TestVersion 0.7.1` (nur für die Tests, nie für ein Release).
