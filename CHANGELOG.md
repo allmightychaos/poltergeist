@@ -4,6 +4,15 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.8.0 – 2026-12-19
+
+- **Neue Oberfläche im Windows-11-Stil**, hell und dunkel: Tray-Menü, Einstellungen, Installationsfenster und PIN-Fenster.
+- Einstellungen und "Add-on hinzufügen…" öffnen ohne Windows-Abfrage; sie kommt erst, wenn etwas geändert wird.
+- Die automatische Update-Suche ist einstellbar (aus, täglich, wöchentlich).
+- Home Assistant erfährt sofort, wenn der PC heruntergefahren oder neu gestartet wird.
+- Etwas weniger Speicher (Segment-Heap).
+- Einzelheiten in den Einträgen 0.7.1 bis 0.7.10 darunter (ohne eigenes Release).
+
 ## 0.7.10 – 2026-12-19
 
 - Einstellungen und "Add-on hinzufügen…" öffnen ohne Windows-Abfrage. Sie kommt erst, wenn etwas geändert wird: bei "Speichern" (mit Schild; ohne Änderung keine Abfrage) bzw. nach der Dateiauswahl zum Kopieren. "Abbrechen" und Schließen fragen nie.
@@ -51,7 +60,7 @@
 
 ## 0.7.3 – 2026-12-19
 
-- Grundlage der neuen Oberfläche im Windows-11-Stil: Plan mit Messungen (`docs/DESIGN.md`), Entwürfe (`docs/design/`), eigene Bausteine mit eigenem Zeichner nur über GDI (`core/native/ui/`), Bildprüfung `core/tests/bausteine.cpp`. Der Update-Schalter im Einstellungsfenster benutzt sie.
+- Grundlage der neuen Oberfläche im Windows-11-Stil: eigene Bausteine mit eigenem Zeichner nur über GDI (`core/native/ui/`), Bildprüfung `core/tests/bausteine.cpp`. Der Update-Schalter im Einstellungsfenster benutzt sie.
 
 ## 0.7.2 – 2026-12-19
 
