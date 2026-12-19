@@ -4,6 +4,13 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.7.7 – 2026-12-19
+
+- Menü: Die Hervorhebung einer Zeile ist höher (30 statt 28 px), der Abstand dazwischen kleiner; das Menü bleibt gleich groß.
+- Einstellungen: Die Ausklappliste hat keinen blauen Systemrahmen mehr.
+- "Keine URL" steht nicht mehr bei der HA-Adresse (Einstellungen, Setup, Fehlermeldung).
+- Version 0.7.7.
+
 ## 0.7.6 – 2026-12-19
 
 - Das Einstellungsfenster ist neu gezeichnet (Windows-11-Stil, hell und dunkel nach der Windows-Einstellung samt dunkler Titelleiste, hoher Kontrast mit den Systemfarben): je Abschnitt und Add-on eine Karte, Schalter mit "An"/"Aus" statt Häkchen, Unteroptionen eingerückt, Knopfleiste unten. Felder, Prüfung und Speichern sind unverändert; Eingabefelder bleiben echte Windows-Felder, Schalter und Knöpfe echte Steuerelemente (Tastatur, Vorlesen). Das Fenster folgt einem Wechsel hell/dunkel ohne Neustart.
