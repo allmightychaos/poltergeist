@@ -16,7 +16,14 @@ void Control::paint(Canvas& cv, const Theme& t) const {
     draw(cv, t);
     RECT f = focus_rect(cv);
     IntersectRect(&f, &f, &r);   // Rundung bei 125/175 % schiebt den Rahmen sonst um 1 px aus dem Bild (Strich fehlt)
-    if (is(FOCUS) && !IsRectEmpty(&f)) cv.shape(f, cv.s(sz::RADIUS), t.text, cv.s(sz::FOCUS));
+    if (is(FOCUS) && !IsRectEmpty(&f)) cv.shape(f, focus_radius(cv, f), t.text, cv.s(sz::FOCUS));
+}
+
+int Control::focus_radius(const Canvas& cv, const RECT&) const { return cv.s(sz::RADIUS); }
+RECT Control::body(const Canvas& cv) const {
+    RECT b = r;
+    InflateRect(&b, -cv.s(sz::FOCUS_GAP), -cv.s(sz::FOCUS_GAP));
+    return b;
 }
 
 Ink Control::ink(const Theme& t, Ink normal) const {
@@ -42,7 +49,12 @@ RECT Switch::focus_rect(const Canvas& cv) const {
 void Switch::draw(Canvas& cv, const Theme& t) const {
     RECT p = pill(cv);
     int h = p.bottom - p.top;
-    cv.text(TEXT, is(DISABLED) ? t.off : t.text, label.c_str(), { r.left, r.top, p.left - cv.s(sz::GAP), r.bottom });
+    int right = p.left - cv.s(sz::GAP);
+    if (!state_text.empty()) {
+        cv.text(TEXT, ink(t, t.text), state_text.c_str(), { right - cv.s(sz::STATE_W), r.top, right, r.bottom }, DT_RIGHT);
+        right -= cv.s(sz::STATE_W + sz::GAP);
+    }
+    cv.text(TEXT, is(DISABLED) ? t.off : t.text, label.c_str(), { r.left, r.top, right, r.bottom }, DT_WORDBREAK);
     bool hot = !is(DISABLED) && (state & (HOVER | PRESSED));
     Ink rim = is(DISABLED) ? t.off : on ? t.accent : t.grey;
     if (on) cv.shape(p, h / 2, rim);
@@ -54,21 +66,25 @@ void Switch::draw(Canvas& cv, const Theme& t) const {
 }
 
 // ---------------------------------------------------------------- Knopf und Auswahl
+int Button::focus_radius(const Canvas& cv, const RECT&) const { return cv.s(sz::RADIUS + sz::FOCUS_GAP); }
 void Button::draw(Canvas& cv, const Theme& t) const {
     bool accent = primary && !is(DISABLED);
     int radius = cv.s(sz::RADIUS);
-    surface(cv, t, r, radius, accent ? t.accent : t.button);
-    cv.shape(r, radius, accent ? t.accent : t.line, cv.s(sz::BORDER));
-    cv.text(TEXT, ink(t, primary ? t.on_accent : t.text), text.c_str(), r, DT_CENTER);
+    RECT b = body(cv);
+    surface(cv, t, b, radius, accent ? t.accent : t.button);
+    cv.shape(b, radius, accent ? t.accent : t.line, cv.s(sz::BORDER));
+    cv.text(TEXT, ink(t, primary ? t.on_accent : t.text), text.c_str(), b, DT_CENTER);
 }
 
+int Choice::focus_radius(const Canvas& cv, const RECT&) const { return cv.s(sz::RADIUS + sz::FOCUS_GAP); }
 void Choice::draw(Canvas& cv, const Theme& t) const {
     int radius = cv.s(sz::RADIUS), pad = cv.s(sz::PAD);
-    surface(cv, t, r, radius, t.button);
-    cv.shape(r, radius, t.line, cv.s(sz::BORDER));
-    int arrow = r.right - pad - cv.s(sz::CHEVRON);
-    cv.text(TEXT, ink(t, t.text), text.c_str(), { r.left + pad, r.top, arrow, r.bottom });
-    cv.text(ICON, ink(t, t.icon), sym::DROPDOWN, { arrow, r.top, r.right - pad, r.bottom }, DT_CENTER);
+    RECT b = body(cv);
+    surface(cv, t, b, radius, t.button);
+    cv.shape(b, radius, t.line, cv.s(sz::BORDER));
+    int arrow = b.right - pad - cv.s(sz::CHEVRON);
+    cv.text(TEXT, ink(t, t.text), text.c_str(), { b.left + pad, b.top, arrow, b.bottom });
+    cv.text(ICON, ink(t, t.icon), sym::DROPDOWN, { arrow, b.top, b.right - pad, b.bottom }, DT_CENTER);
 }
 
 // ---------------------------------------------------------------- Eingabefeld

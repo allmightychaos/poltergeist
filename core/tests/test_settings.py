@@ -183,6 +183,9 @@ def overflows(w):
     """Texte, die nicht in ihr Feld passen: (Text, Breite des Felds, Höhe des Felds, Breite des Texts, Höhe des Texts).
     Gemessen mit der Schrift des Steuerelements: Beschriftungen und Kästchen brechen um, Knöpfe und Kästchen nur, wenn eine Zeile nicht reicht."""
     old = u.SetThreadDpiAwarenessContext(ctypes.c_void_p(-2))   # wie die exe (System-DPI): sonst liefert Windows umgerechnete Größen
+    cls_w = ctypes.create_unicode_buffer(64)
+    u.GetClassNameW(w, cls_w, 64)
+    settings = cls_w.value == "Poltergeist.Settings"   # dort sind Kästchen Schalter über die ganze Zeile (Text darf umbrechen)
     bad = []
     for c in all_children(w):
         cls = ctypes.create_unicode_buffer(32)
@@ -196,18 +199,19 @@ def overflows(w):
         check = kind in (2, 3, 4, 5, 6, 9)   # Kästchen und Auswahlpunkte: links ein Symbol
         dpi = u.GetDpiForSystem()
         avail = r.right - (20 * dpi // 96 if check else 0) - (12 * dpi // 96 if kind is not None and not check else 0)   # Platz für Symbol bzw. Rand
+        if settings and check:   # Schalter: rechts Fokusabstand, Schalter, An/Aus und drei Abstände (94 Pixel bei 96 dpi)
+            avail = r.right - 94 * dpi // 96
         rc = wintypes.RECT(0, 0, avail, 0)
         hdc = u.GetDC(c)
         lf = LogFont()   # die Schrift gehört dem anderen Prozess: Beschreibung lesen und nachbauen
         g.GetObjectW(u.SendMessageW(c, WM_GETFONT, 0, None), ctypes.sizeof(lf), ctypes.byref(lf))
         font = g.CreateFontIndirectW(ctypes.byref(lf))
         prev = g.SelectObject(hdc, font)
-        u.DrawTextW(hdc, t, -1, ctypes.byref(rc), 0x400 | 0x800 | (0x20 if kind is not None else 0x10))   # CALCRECT, NOPREFIX, SINGLELINE bzw. WORDBREAK
+        single = kind is not None and not (settings and check)
+        u.DrawTextW(hdc, t, -1, ctypes.byref(rc), 0x400 | 0x800 | (0x20 if single else 0x10))   # CALCRECT, NOPREFIX, SINGLELINE bzw. WORDBREAK
         g.SelectObject(hdc, prev)
         g.DeleteObject(font)
         u.ReleaseDC(c, hdc)
-        if u.GetDlgCtrlID(c) == UPD_ON:   # Schalter: rechts 40 Pixel und Abstand statt links ein Symbol
-            avail = r.right - 52 * dpi // 96
         if rc.right > avail or rc.bottom > r.bottom:
             bad.append((t, avail, r.bottom, rc.right, rc.bottom))
     u.SetThreadDpiAwarenessContext(old)
@@ -771,7 +775,7 @@ class Settings(unittest.TestCase):
         p, w = self.launch(lang="en")
         c, texts = children(w), [text(h) for h in self.statics(w)]
         self.assertEqual(text(w), "Poltergeist Settings")
-        for t in ("Settings", "Home Assistant", "Local IP address of Home Assistant (not a URL):", "Add-ons"):
+        for t in ("Settings", "Home Assistant", "Local IP address", "Not a URL, e.g. 192.168.1.10", "Updates", "Add-ons"):
             self.assertIn(t, texts)
         self.assertEqual((text(c[OPEN]), text(c[IDOK]), text(c[IDCANCEL])), ("Open file", "Save", "Cancel"))
         self.assertEqual(text(c[box(0)]), "First")

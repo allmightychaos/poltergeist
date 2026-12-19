@@ -43,7 +43,7 @@ das Setup vor jeder Änderung ab; ein späterer Fehler startet den bisherigen Ho
 Fassung (kein neuer Token). Fehlt sie bei laufendem Host, stellt der Host sie aus seiner letzten gültigen Fassung wieder her (gleicher Token und Geheimnis).
 Ist das Programm weg, aber Daten oder Add-ons da und `config.json` fehlt, sagt das Setup, dass Token und Geheimnis neu erzeugt werden. Deinstallieren: Windows-Einstellungen → Apps.
 
-**Einstellungen:** Tray-Symbol → "Einstellungen…" (Windows-Abfrage). Das Fenster zeigt die HA-Adresse, die Suche nach Updates (Schalter, "Täglich"/"Wöchentlich", letzte Suche), je Add-on ein Kästchen "ein/aus" und die Felder
+**Einstellungen:** Tray-Symbol → "Einstellungen…" (Windows-Abfrage). Das Fenster zeigt die HA-Adresse, die Suche nach Updates (Schalter, "Täglich"/"Wöchentlich", letzte Suche), je Add-on einen Schalter "ein/aus" und die Felder
 aus `settings` im Manifest. Gespeichert wird nur, was geändert wurde, und nur mit gültigen Werten. Eine geänderte HA-Adresse stellt auch die Firewall-Regel um.
 Token und Geheimnis zeigt das Fenster nie. "Datei öffnen" öffnet `config.json` im Editor.
 

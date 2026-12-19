@@ -49,6 +49,18 @@ constexpr int SEPARATOR = 9, SEPARATOR_INSET = 8;            // Trennlinie: Zeil
 constexpr int SWITCH_W = 40, SWITCH_H = 20, KNOB = 12, KNOB_HOVER = 14;
 constexpr int FIELD_PAD = 10, FIELD_TEXT = 20, FIELD_LINE = 2;
 constexpr int ICON = 16, CHEVRON = 16;
+// Einstellungsfenster: Seite, Karten, Zeilen
+constexpr int WIN_W = 520, MARGIN = 24;                      // Breite des Inhalts, Rand links/rechts
+constexpr int TITLE_TOP = 8, TITLE_H = 40;                   // Überschrift
+constexpr int HEAD_TOP = 20, HEAD_H = 20, HEAD_GAP = 8;      // Abschnittsüberschrift
+constexpr int CARD_GAP = 4, PAGE_BOTTOM = 20;                // zwischen Karten; unter dem Inhalt
+constexpr int ROW_MIN = 52, ROW_PAD_Y = 10, ROW_PAD_X = 16;  // Zeile einer Karte
+constexpr int ROW_ICON = 20, INDENT = 52;                    // Symbolspalte; Einzug von Text und Unteroptionen
+constexpr int LINE_H = 20, SMALL_H = 16, LABEL_GAP = 6;      // eine Zeile Text; kleine Schrift; Text über Eingabefeld
+constexpr int STATE_W = 28;                                  // "An"/"Aus" neben dem Schalter
+constexpr int NUMBER_W = 72, IP_W = 160, CHOICE_W = 140, BROWSE_W = 112;
+constexpr int BUTTON_MIN = 100, BUTTON_PAD = 14, BUTTON_GAP = 8, BAR_PAD = 16;   // Knopfleiste unten
+constexpr int SCROLL_LINE = 24, SCROLL_WHEEL = 48, REVEAL_TOP = 28, REVEAL_BOTTOM = 8;
 }
 
 // Schriften. fallback: wenn face fehlt (Windows 10). oversample: Symbole werden 4-fach gezeichnet und verkleinert.

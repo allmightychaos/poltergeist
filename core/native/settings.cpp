@@ -1,20 +1,25 @@
 // Einstellungsfenster (Adminrechte, vom Tray gestartet): HA-Adresse, Suche nach Updates, je Add-on ein/aus und die Felder aus "settings" im Manifest.
 // Gespeichert wird in config.json, und zwar nur, was hier geändert wurde: Der Host und das Einrichten schreiben auch in die Datei.
+// Aussehen: Windows-11-Stil aus ui/ (Karten, Schalter, hell/dunkel). Bedienung bleibt bei echten Steuerelementen (EDIT, BUTTON, COMBOBOX),
+// die nur selbst gezeichnet werden; dieses Fenster legt sie an und ordnet sie an, Farben und Maße stehen in ui/theme.h.
 #include "app.h"
 #include "ui.h"
 #include "ui/control.h"
 #include <algorithm>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <dwmapi.h>
 #include <shellapi.h>
+#include <windowsx.h>
 
-enum { ID_IP = 100, ID_OPEN = 101, ID_UPD_ON = 102, ID_UPD_EVERY = 103, ID_UPD_LAST = 104, ID_ADDON = 1000 };   // Add-on i: 1000 + 100 * i = Kästchen, +1+j = Feld j, +51+j = "Durchsuchen…"
+enum { ID_IP = 100, ID_OPEN = 101, ID_UPD_ON = 102, ID_UPD_EVERY = 103, ID_UPD_LAST = 104, ID_ADDON = 1000 };   // Add-on i: 1000 + 100 * i = Schalter, +1+j = Feld j, +51+j = "Durchsuchen…"
+enum Role { R_PAGE, R_CARD, R_GREY };   // Beschriftungen: auf dem Fensterhintergrund, auf einer Karte, grau auf einer Karte
 static const wchar_t PAGE_CLASS[] = APP_NAME L".SettingsPage";
 static const wchar_t TAG[] = L"Poltergeist.Data";
 
 struct Field {
     std::string addon, key;   // addon leer = HA-Adresse
-    std::wstring label, first;   // first: Wert beim Öffnen ("1"/"0" bei Kästchen)
+    std::wstring label, first;   // first: Wert beim Öffnen ("1"/"0" bei Schaltern)
     Json::Type kind;
     HWND ctl;
     bool decimal, has_min, has_max;
@@ -23,10 +28,24 @@ struct Field {
 };
 static std::vector<Field> g_fields;
 static HWND g_main, g_page;
-static HFONT g_font, g_bold, g_big;
 static std::wstring g_cfg_path;
 static HWND g_upd_on, g_upd_every;   // Updates: Schalter und Häufigkeit, zusammen der Config-Wert "update_check"
 static std::string g_upd_first;      // Wert beim Öffnen
+
+// Gezeichnet wird auf der Seite (Koordinaten im Inhalt, ohne Scrollen): Karten mit Trennlinien, Symbole, Rahmen der Eingabefelder
+struct Block { RECT r; std::vector<int> lines; };
+struct Frame { RECT r; HWND edit; };
+struct Glyph { RECT r; const wchar_t* glyph; };
+static std::vector<Block> g_cards;
+static std::vector<Frame> g_frames;
+static std::vector<Glyph> g_glyphs;
+static ui::Theme g_t;
+static HBRUSH g_b_window, g_b_card, g_b_field;
+static HFONT g_f[ui::FONT_COUNT];
+static int g_view;   // Höhe der Seite; darunter die Knopfleiste
+static bool g_combo_hot;
+
+static int S(int v) { return px(v); }
 
 static std::wstring text_of(HWND h) {
     int n = GetWindowTextLengthW(h);
@@ -119,60 +138,271 @@ static std::wstring last_checked() {
         || !GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &local, nullptr, t, 80)) return never;
     return std::wstring(T(L"Zuletzt gesucht: ", L"Last checked: ")) + d + L" " + t + (j.str("error").empty() ? L"" : T(L", fehlgeschlagen", L", failed"));
 }
-// Das Kästchen als Schalter im Stil von Windows 11 (ui/). Bedienung und Zustand bleiben die eines Kästchens.
-static void paint_switch(const NMCUSTOMDRAW& d) {
-    ui::Switch s;
-    GetClientRect(d.hdr.hwndFrom, &s.r);
-    s.label = text_of(d.hdr.hwndFrom);
-    s.on = SendMessageW(d.hdr.hwndFrom, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    s.state = ui::native_state(d);
-    ui::Canvas cv(s.r.right, s.r.bottom, g_dpi);
-    cv.fill(ui::sys(COLOR_WINDOW));      // Grund wie das übrige Fenster, das noch nicht umgestellt ist
-    s.paint(cv, ui::theme(false));       // und deshalb immer hell (bei hohem Kontrast Systemfarben)
+// ---------------------------------------------------------------- Aussehen
+static HBRUSH brush(ui::Ink c) { return CreateSolidBrush(RGB(c.r, c.g, c.b)); }
+static COLORREF rgb(ui::Ink c) { return RGB(c.r, c.g, c.b); }
+
+// Farben nach Windows (hell/dunkel/hoher Kontrast), beim Öffnen und wenn Windows sie ändert
+static void apply_theme() {
+    bool dark = dark_mode();
+    g_t = ui::theme(dark);
+    HBRUSH old[] = { g_b_window, g_b_card, g_b_field };
+    g_b_window = brush(g_t.window);
+    g_b_card = brush(g_t.card);
+    g_b_field = brush(g_t.field);
+    for (HBRUSH b : old) if (b) DeleteObject(b);
+    if (!g_main) return;
+    BOOL title = dark && !g_t.contrast;   // dunkle Titelleiste
+    DwmSetWindowAttribute(g_main, DWMWA_USE_IMMERSIVE_DARK_MODE, &title, sizeof title);
+    RedrawWindow(g_main, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+static int text_h(ui::Font f, const std::wstring& s, int width) {
+    ui::Canvas cv(1, 1, g_dpi);
+    return cv.text_height(f, s.c_str(), width);
+}
+
+// Schalter und Knöpfe sind echte Schaltflächen und werden hier gezeichnet (Windows meldet "zeichne dich", Zustand kommt von Windows)
+static LRESULT draw_button(const NMCUSTOMDRAW& d) {
+    if (d.dwDrawStage != CDDS_PREERASE && d.dwDrawStage != CDDS_PREPAINT) return CDRF_DODEFAULT;
+    HWND h = d.hdr.hwndFrom;
+    RECT rc;
+    GetClientRect(h, &rc);
+    unsigned state = ui::native_state(d);
+    if (!IsWindowEnabled(h)) state |= ui::DISABLED;
+    ui::Canvas cv(rc.right, rc.bottom, g_dpi);
+    cv.fill(g_t.card);
+    if ((GetWindowLongW(h, GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX) {
+        ui::Switch s;
+        s.r = rc;
+        s.state = state;
+        s.label = text_of(h);
+        s.on = SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        s.state_text = s.on ? T(L"An", L"On") : T(L"Aus", L"Off");
+        s.paint(cv, g_t);
+    } else {
+        ui::Button b;
+        b.r = rc;
+        b.state = state;
+        b.text = text_of(h);
+        b.primary = GetDlgCtrlID(h) == IDOK;
+        b.paint(cv, g_t);
+    }
     cv.copy_to(d.hdc);
+    return CDRF_SKIPDEFAULT;
+}
+
+// Auswahl "Täglich/Wöchentlich": echtes COMBOBOX, die geschlossene Anzeige zeichnen wir
+static void paint_combo(HWND h, HDC dc) {
+    RECT rc;
+    GetClientRect(h, &rc);
+    ui::Canvas cv(rc.right, rc.bottom, g_dpi);
+    cv.fill(g_t.card);
+    ui::Choice c;
+    c.r = rc;
+    c.text = text_of(h);
+    if (!IsWindowEnabled(h)) c.state |= ui::DISABLED;
+    else if (SendMessageW(h, CB_GETDROPPEDSTATE, 0, 0)) c.state |= ui::PRESSED;
+    else if (g_combo_hot) c.state |= ui::HOVER;
+    if (GetFocus() == h && !(SendMessageW(h, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) c.state |= ui::FOCUS;
+    c.paint(cv, g_t);
+    cv.copy_to(dc);
+}
+static LRESULT CALLBACK combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    switch (m) {
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        paint_combo(h, BeginPaint(h, &ps));
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_PRINTCLIENT: paint_combo(h, (HDC)wp); return 0;
+    case WM_MOUSEMOVE:
+        if (!g_combo_hot) {
+            g_combo_hot = true;
+            TRACKMOUSEEVENT te = { sizeof te, TME_LEAVE, h, 0 };
+            TrackMouseEvent(&te);
+            InvalidateRect(h, nullptr, FALSE);
+        }
+        break;
+    case WM_MOUSELEAVE:
+        g_combo_hot = false;
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    case WM_SETFOCUS: case WM_KILLFOCUS: case WM_ENABLE: case WM_UPDATEUISTATE: case CB_SETCURSEL: {
+        LRESULT r = DefSubclassProc(h, m, wp, lp);
+        InvalidateRect(h, nullptr, FALSE);
+        return r;
+    }
+    case WM_NCDESTROY: RemoveWindowSubclass(h, combo_proc, 0); break;
+    }
+    return DefSubclassProc(h, m, wp, lp);
+}
+static void draw_choice_item(const DRAWITEMSTRUCT& d) {
+    int w = d.rcItem.right - d.rcItem.left, h = d.rcItem.bottom - d.rcItem.top;
+    ui::Canvas cv(w, h, g_dpi);
+    cv.fill(g_t.menu);
+    bool sel = (d.itemState & ODS_SELECTED) != 0;
+    RECT in = { 0, 0, w, h };
+    InflateRect(&in, -S(ui::sz::FOCUS_GAP), -S(ui::sz::FOCUS_GAP));
+    if (sel) cv.shape(in, S(ui::sz::RADIUS), g_t.hover);
+    wchar_t buf[64] = L"";
+    SendMessageW(d.hwndItem, CB_GETLBTEXT, d.itemID, (LPARAM)buf);
+    RECT tr = { in.left + S(ui::sz::PAD), 0, in.right, h };
+    cv.text(ui::TEXT, sel && g_t.contrast ? g_t.hover_text : g_t.text, buf, tr);
+    SetViewportOrgEx(d.hDC, d.rcItem.left, d.rcItem.top, nullptr);
+    cv.copy_to(d.hDC);
+    SetViewportOrgEx(d.hDC, 0, 0, nullptr);
+}
+
+static void paint_page(HDC dc) {
+    RECT rc;
+    GetClientRect(g_page, &rc);
+    ui::Canvas cv(rc.right, rc.bottom, g_dpi);
+    cv.fill(g_t.window);
+    SCROLLINFO si = { sizeof si, SIF_POS };
+    GetScrollInfo(g_page, SB_VERT, &si);
+    auto at = [&](RECT r) { OffsetRect(&r, 0, -si.nPos); return r; };
+    int line = S(ui::sz::BORDER);
+    for (const Block& b : g_cards) {
+        ui::Card c;
+        c.r = at(b.r);
+        c.paint(cv, g_t);
+        for (int y : b.lines) cv.shape(at({ b.r.left + line, y, b.r.right - line, y + line }), 0, g_t.line);
+    }
+    for (const Glyph& g : g_glyphs) cv.text(ui::ICON, g_t.icon, g.glyph, at(g.r), DT_CENTER);
+    for (const Frame& f : g_frames) {
+        ui::Field fr;
+        fr.r = at(f.r);
+        if (GetFocus() == f.edit) fr.state = ui::FOCUS;
+        fr.paint(cv, g_t);
+    }
+    cv.copy_to(dc);
+}
+static void paint_bar(HDC dc) {
+    RECT rc;
+    GetClientRect(g_main, &rc);
+    ui::Canvas cv(rc.right, std::max<int>(1, rc.bottom - g_view), g_dpi);
+    cv.fill(g_t.card);
+    cv.shape({ 0, 0, rc.right, S(ui::sz::BORDER) }, 0, g_t.line);
+    SetViewportOrgEx(dc, 0, g_view, nullptr);
+    cv.copy_to(dc);
+    SetViewportOrgEx(dc, 0, 0, nullptr);
 }
 
 // ---------------------------------------------------------------- Inhalt
 static bool exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
+static HWND make(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id, ui::Font font) {
+    HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, parent, (HMENU)(INT_PTR)id, nullptr, nullptr);
+    SendMessageW(c, WM_SETFONT, (WPARAM)g_f[font], TRUE);
+    return c;
+}
+static HWND label(const std::wstring& text, ui::Font font, Role role, int x, int y, int w, int h, int id = 0) {
+    HWND c = make(g_page, L"STATIC", text.c_str(), SS_NOPREFIX | SS_LEFT, x, y, w, h, id, font);
+    SetWindowLongPtrW(c, GWLP_USERDATA, role);
+    return c;
+}
+// Eingabefeld: echtes EDIT im selbst gezeichneten Rahmen
+static HWND field(const RECT& frame, const std::wstring& text, int id) {
+    ui::Canvas cv(1, 1, g_dpi);
+    ui::Field f;
+    f.r = frame;
+    RECT in = f.inner(cv);
+    HWND e = make(g_page, L"EDIT", text.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, in.left, in.top, in.right - in.left, in.bottom - in.top, id, ui::TEXT);
+    g_frames.push_back({ frame, e });
+    return e;
+}
+
 static int build(const std::vector<Addon>& addons, const Json& cfg) {
-    int y = 20;
-    add(g_page, L"STATIC", T(L"Einstellungen", L"Settings"), SS_NOPREFIX, 24, y, 472, 32, 0, g_big);
-    y += 48;
-    add(g_page, L"STATIC", L"Home Assistant", SS_NOPREFIX, 24, y, 472, 22, 0, g_bold);
-    y += 28;
-    add(g_page, L"STATIC", ip_label(), SS_NOPREFIX, 24, y, 472, 22, 0, g_font);
-    y += 24;
-    std::wstring ip = widen(cfg.str("ha_ip"));
-    HWND e = add(g_page, L"EDIT", ip.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 24, y, 200, 28, ID_IP, g_font);
-    SendMessageW(e, EM_SETCUEBANNER, TRUE, (LPARAM)ip_cue());
-    g_fields.push_back({ "", "ha_ip", ip_label(), ip, Json::Str, e, false, false, false, 0, 0 });
-    y += 52;
-    add(g_page, L"STATIC", L"Updates", SS_NOPREFIX, 24, y, 472, 22, 0, g_bold);
-    y += 28;
+    namespace sz = ui::sz;
+    namespace sym = ui::sym;
+    using ui::TEXT; using ui::SMALL; using ui::BOLD; using ui::TITLE;
+    const int L = S(sz::MARGIN), R = S(sz::WIN_W - sz::MARGIN), F = S(sz::FOCUS_GAP), C = S(sz::CONTROL), PAD_Y = S(sz::ROW_PAD_Y);
+    const int TX = L + S(sz::INDENT), TR = R - S(sz::ROW_PAD_X);   // Textspalte, rechter Rand der Zeilen
+    int y = S(sz::TITLE_TOP);
+    label(T(L"Einstellungen", L"Settings"), TITLE, R_PAGE, L, y, R - L, S(sz::TITLE_H));
+    y += S(sz::TITLE_H);
+
+    // Karte und Zeilen: row() trennt von der Zeile davor und liefert ihre Oberkante
+    int rows = 0;
+    auto heading = [&](const std::wstring& t) { y += S(sz::HEAD_TOP); label(t, BOLD, R_PAGE, L, y, R - L, S(sz::HEAD_H)); y += S(sz::HEAD_H + sz::HEAD_GAP); };
+    auto card_begin = [&] { g_cards.push_back({ { L, y, R, y }, {} }); y += S(sz::BORDER); rows = 0; };
+    auto card_end = [&] { y += S(sz::BORDER); g_cards.back().r.bottom = y; y += S(sz::CARD_GAP); };
+    auto row = [&](int h, const wchar_t* glyph) {
+        if (rows++) { g_cards.back().lines.push_back(y); y += S(sz::BORDER); }
+        if (glyph) g_glyphs.push_back({ { L + S(sz::ROW_PAD_X), y, L + S(sz::ROW_PAD_X + sz::ROW_ICON), y + h }, glyph });
+        int top = y;
+        y += h;
+        return top;
+    };
+    auto min_row = [&](int content) { return std::max(S(sz::ROW_MIN), content + 2 * PAD_Y); };
+    // Schalter über die ganze Zeile (Text links, An/Aus und Schalter rechts)
+    auto toggle = [&](const std::wstring& text, int id, const wchar_t* glyph) {
+        int lw = TR + F - TX - F - S(sz::SWITCH_W + sz::GAP + sz::STATE_W + sz::GAP);
+        int h = min_row(text_h(TEXT, text, lw));
+        int top = row(h, glyph);
+        return make(g_page, L"BUTTON", text.c_str(), WS_TABSTOP | BS_AUTOCHECKBOX, TX, top, TR + F - TX, h, id, TEXT);
+    };
+
+    heading(L"Home Assistant");
+    card_begin();
+    {
+        const std::wstring name = T(L"Lokale IP-Adresse", L"Local IP address"), hint = T(L"Keine URL, z. B. 192.168.1.10", L"Not a URL, e.g. 192.168.1.10");
+        int fx = TR - S(sz::IP_W), w = fx - S(sz::GAP) - TX;
+        int nh = text_h(TEXT, name, w), hh = text_h(SMALL, hint, w);
+        int h = min_row(nh + hh), top = row(h, sym::HOME), ty = top + (h - nh - hh) / 2;
+        label(hint, SMALL, R_GREY, TX, ty + nh, w, hh);   // vor dem Feld angelegt: die Beschriftung steht direkt davor (Vorlesen)
+        label(name, TEXT, R_CARD, TX, ty, w, nh);
+        std::wstring ip = widen(cfg.str("ha_ip"));
+        HWND e = field({ fx, top + (h - C) / 2, TR, top + (h - C) / 2 + C }, ip, ID_IP);
+        SendMessageW(e, EM_SETCUEBANNER, TRUE, (LPARAM)ip_cue());
+        g_fields.push_back({ "", "ha_ip", ip_label(), ip, Json::Str, e, false, false, false, 0, 0 });
+    }
+    card_end();
+
+    heading(L"Updates");
+    card_begin();
     std::string mode = cfg.str("update_check");
     g_upd_first = mode == "off" || mode == "weekly" ? mode : "daily";
-    g_upd_on = add(g_page, L"BUTTON", T(L"Automatisch nach Updates suchen", L"Check for updates automatically"), WS_TABSTOP | BS_AUTOCHECKBOX, 24, y, 472, 24, ID_UPD_ON, g_font);
+    g_upd_on = toggle(T(L"Automatisch nach Updates suchen", L"Check for updates automatically"), ID_UPD_ON, sym::UPDATE);
     SendMessageW(g_upd_on, BM_SETCHECK, g_upd_first != "off" ? BST_CHECKED : BST_UNCHECKED, 0);
-    y += 32;
-    g_upd_every = add(g_page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, 24, y, 130, 120, ID_UPD_EVERY, g_font);
-    SendMessageW(g_upd_every, CB_ADDSTRING, 0, (LPARAM)T(L"Täglich", L"Daily"));
-    SendMessageW(g_upd_every, CB_ADDSTRING, 0, (LPARAM)T(L"Wöchentlich", L"Weekly"));
-    SendMessageW(g_upd_every, CB_SETCURSEL, g_upd_first == "weekly" ? 1 : 0, 0);
-    EnableWindow(g_upd_every, g_upd_first != "off");
-    add(g_page, L"STATIC", last_checked().c_str(), SS_NOPREFIX, 166, y + 4, 330, 22, ID_UPD_LAST, g_font);
-    y += 48;
-    add(g_page, L"STATIC", L"Add-ons", SS_NOPREFIX, 24, y, 472, 22, 0, g_bold);
-    y += 28;
+    {
+        std::wstring last = last_checked();
+        int cx = TX + S(sz::CHOICE_W) + S(sz::GAP), w = TR - cx;
+        int h = min_row(C), lh = text_h(SMALL, last, w), top = row(h, nullptr);
+        int ch = C + 2 * F;   // Fenster samt Platz für den Fokusrahmen; die Höhe der geschlossenen Anzeige bestimmt Windows aus dem Eintragshöhe -1
+        g_upd_every = make(g_page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS, TX - F, 0, S(sz::CHOICE_W) + 2 * F, ch + 3 * C, ID_UPD_EVERY, TEXT);
+        SendMessageW(g_upd_every, CB_ADDSTRING, 0, (LPARAM)T(L"Täglich", L"Daily"));
+        SendMessageW(g_upd_every, CB_ADDSTRING, 0, (LPARAM)T(L"Wöchentlich", L"Weekly"));
+        SendMessageW(g_upd_every, CB_SETCURSEL, g_upd_first == "weekly" ? 1 : 0, 0);
+        SendMessageW(g_upd_every, CB_SETITEMHEIGHT, (WPARAM)-1, ch);
+        RECT wr;
+        GetWindowRect(g_upd_every, &wr);
+        SendMessageW(g_upd_every, CB_SETITEMHEIGHT, (WPARAM)-1, ch - ((wr.bottom - wr.top) - ch));   // geschlossene Höhe = ch
+        GetWindowRect(g_upd_every, &wr);
+        SetWindowPos(g_upd_every, nullptr, TX - F, top + (h - (wr.bottom - wr.top)) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        SetWindowSubclass(g_upd_every, combo_proc, 0, 0);
+        EnableWindow(g_upd_every, g_upd_first != "off");
+        label(last, SMALL, R_GREY, cx, top + (h - lh) / 2, w, lh, ID_UPD_LAST);
+    }
+    card_end();
+
+    heading(L"Add-ons");
     if (addons.empty()) {
-        add(g_page, L"STATIC", T(L"Keine Add-ons installiert. Über das Tray-Symbol („Add-on hinzufügen…“) kommen welche dazu.", L"No add-ons installed. Add some from the tray icon (\u201cAdd add-on\u2026\u201d)."), SS_NOPREFIX, 24, y, 472, 44, 0, g_font);
-        y += 44;
+        card_begin();
+        std::wstring none = T(L"Keine Add-ons installiert. Über das Tray-Symbol („Add-on hinzufügen…“) kommen welche dazu.", L"No add-ons installed. Add some from the tray icon (\u201cAdd add-on\u2026\u201d).");
+        int w = R - L - 2 * S(sz::ROW_PAD_X), nh = text_h(TEXT, none, w), h = min_row(nh);
+        int top = row(h, nullptr);
+        label(none, TEXT, R_CARD, L + S(sz::ROW_PAD_X), top + (h - nh) / 2, w, nh);
+        card_end();
     }
     for (size_t i = 0; i < addons.size(); i++) {
         const Addon& a = addons[i];
         const Json* plug = cfg.find("plugins") ? cfg.find("plugins")->find(a.name) : nullptr;
         static const Json none = Json::object();
-        const Json* def = a.manifest.find("defaults");   // ohne "defaults" gibt es nur das Kästchen
+        const Json* def = a.manifest.find("defaults");   // ohne "defaults" gibt es nur den Schalter
         if (!def) def = &none;
         if (!plug) continue;
         int base = ID_ADDON + 100 * (int)i;
@@ -181,11 +411,11 @@ static int build(const std::vector<Addon>& addons, const Json& cfg) {
         bool todo = !a.manifest.str("setup").empty() && !sf.empty() && !exists(widen(plug->str(sf, def->str(sf))));
         if (todo) title += T(L" (erst über das Tray einrichten)", L" (set up from the tray icon first)");
         bool on = plug->flag("enabled", false);
-        HWND c = add(g_page, L"BUTTON", title.c_str(), WS_TABSTOP | BS_AUTOCHECKBOX, 24, y, 472, 24, base, g_font);
+        card_begin();
+        HWND c = toggle(title, base, addon_icon(a.name));
         SendMessageW(c, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
         if (todo) EnableWindow(c, FALSE);
         g_fields.push_back({ a.name, "enabled", title, on ? L"1" : L"0", Json::Bool, c, false, false, false, 0, 0 });
-        y += 32;
         auto list = a.manifest.find("settings");
         int j = 0;
         for (size_t k = 0; list && list->type == Json::Arr && k < list->a.size() && j < 40; k++) {
@@ -195,34 +425,35 @@ static int build(const std::vector<Addon>& addons, const Json& cfg) {
             if (!dv || dv->type == Json::Null || dv->type == Json::Arr || dv->type == Json::Obj) continue;
             const Json* cur = plug->find(key);
             if (!cur || cur->type != dv->type) cur = dv;
-            std::wstring label = mtext(s, "label", key), first = cur->type == Json::Bool ? (cur->b ? L"1" : L"0") : widen(cur->s);
+            std::wstring text = mtext(s, "label", key), first = cur->type == Json::Bool ? (cur->b ? L"1" : L"0") : widen(cur->s);
             int id = base + 1 + j++;
-            Field f = { a.name, key, label, first, dv->type, nullptr, false, false, false, 0, 0 };
+            Field f = { a.name, key, text, first, dv->type, nullptr, false, false, false, 0, 0 };
             if (dv->type == Json::Bool) {
-                f.ctl = add(g_page, L"BUTTON", label.c_str(), WS_TABSTOP | BS_AUTOCHECKBOX, 48, y, 448, 24, id, g_font);
+                f.ctl = toggle(text, id, nullptr);
                 SendMessageW(f.ctl, BM_SETCHECK, cur->b ? BST_CHECKED : BST_UNCHECKED, 0);
-                y += 32;
             } else if (dv->type == Json::Num) {
                 f.decimal = dv->s.find_first_of(".eE") != std::string::npos;
                 auto lim = [&](const char* n, bool& has, double& v) { auto m = s.find(n); has = m && m->type == Json::Num; if (has) v = atof(m->s.c_str()); };
                 lim("min", f.has_min, f.lo);
                 lim("max", f.has_max, f.hi);
-                add(g_page, L"STATIC", label.c_str(), SS_NOPREFIX, 48, y + 4, 340, 22, 0, g_font);
-                f.ctl = add(g_page, L"EDIT", first.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 396, y, 80, 28, id, g_font);
-                y += 36;
+                int fx = TR - S(sz::NUMBER_W), w = fx - S(sz::GAP) - TX, lh = text_h(TEXT, text, w);
+                int h = min_row(std::max(lh, C)), top = row(h, nullptr);
+                label(text, TEXT, R_CARD, TX, top + (h - lh) / 2, w, lh);
+                f.ctl = field({ fx, top + (h - C) / 2, TR, top + (h - C) / 2 + C }, first, id);
             } else {
                 bool file = f.file = s.str("type") == "file";
-                add(g_page, L"STATIC", label.c_str(), SS_NOPREFIX, 48, y, 448, 22, 0, g_font);
-                y += 22;
-                f.ctl = add(g_page, L"EDIT", first.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 48, y, file ? 328 : 448, 28, id, g_font);
-                if (file) add(g_page, L"BUTTON", T(L"Durchsuchen…", L"Browse…"), WS_TABSTOP, 384, y, 112, 28, id + 50, g_font);
-                y += 36;
+                int w = TR - TX, lh = text_h(TEXT, text, w);
+                int h = 2 * PAD_Y + lh + S(sz::LABEL_GAP) + C, top = row(h, nullptr), fy = top + PAD_Y + lh + S(sz::LABEL_GAP);
+                label(text, TEXT, R_CARD, TX, top + PAD_Y, w, lh);
+                int fr = file ? TR - S(sz::BROWSE_W + sz::BUTTON_GAP) : TR;
+                f.ctl = field({ TX, fy, fr, fy + C }, first, id);
+                if (file) make(g_page, L"BUTTON", T(L"Durchsuchen…", L"Browse…"), WS_TABSTOP, TR - S(sz::BROWSE_W) - F, fy - F, S(sz::BROWSE_W) + 2 * F, C + 2 * F, id + 50, TEXT);
             }
             g_fields.push_back(f);
         }
-        y += 12;
+        card_end();
     }
-    return y + 4;
+    return y - S(sz::CARD_GAP) + S(sz::PAGE_BOTTOM);
 }
 
 // ---------------------------------------------------------------- Scrollen
@@ -247,33 +478,77 @@ static void reveal(HWND c) {   // nur nach Tastenbedienung und Eingabefehlern, n
     GetWindowRect(c, &r);
     MapWindowPoints(nullptr, g_page, (POINT*)&r, 2);
     GetClientRect(g_page, &v);
-    if (r.top < px(28)) scroll_to(scroll_pos() + r.top - px(28));
-    else if (r.bottom > v.bottom - px(8)) scroll_to(scroll_pos() + r.bottom - v.bottom + px(8));
+    if (r.top < S(ui::sz::REVEAL_TOP)) scroll_to(scroll_pos() + r.top - S(ui::sz::REVEAL_TOP));
+    else if (r.bottom > v.bottom - S(ui::sz::REVEAL_BOTTOM)) scroll_to(scroll_pos() + r.bottom - v.bottom + S(ui::sz::REVEAL_BOTTOM));
+}
+
+static void repaint_frame(HWND edit) {
+    for (const Frame& f : g_frames)
+        if (f.edit == edit) {
+            RECT r = f.r;
+            OffsetRect(&r, 0, -scroll_pos());
+            InvalidateRect(g_page, &r, FALSE);
+        }
 }
 
 static LRESULT CALLBACK page_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
-    case WM_COMMAND: return SendMessageW(g_main, m, wp, lp);
-    case WM_CTLCOLORSTATIC:
+    case WM_COMMAND: {
+        HWND c = (HWND)lp;
+        UINT n = HIWORD(wp);
+        if (n == EN_SETFOCUS || n == EN_KILLFOCUS) repaint_frame(c);
+        else if (c == g_upd_every) InvalidateRect(c, nullptr, FALSE);   // geöffnet, geschlossen, geändert
+        return SendMessageW(g_main, m, wp, lp);
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        paint_page(BeginPaint(w, &ps));
+        EndPaint(w, &ps);
+        return 0;
+    }
+    case WM_PRINTCLIENT: paint_page((HDC)wp); return 0;
+    case WM_LBUTTONDOWN:   // Klick in den Rand eines Eingabefelds gilt dem Feld
+        for (const Frame& f : g_frames) {
+            RECT r = f.r;
+            POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) + scroll_pos() };
+            if (PtInRect(&r, p)) { SetFocus(f.edit); return 0; }
+        }
+        break;
+    case WM_CTLCOLORSTATIC: {
+        LONG_PTR role = GetWindowLongPtrW((HWND)lp, GWLP_USERDATA);
         SetBkMode((HDC)wp, TRANSPARENT);
-        if (GetDlgCtrlID((HWND)lp) == ID_UPD_LAST) SetTextColor((HDC)wp, GetSysColor(COLOR_GRAYTEXT));
-        return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+        SetTextColor((HDC)wp, rgb(role == R_GREY ? g_t.grey : g_t.text));
+        return (LRESULT)(role == R_PAGE ? g_b_window : g_b_card);
+    }
+    case WM_CTLCOLOREDIT:
+        SetTextColor((HDC)wp, rgb(g_t.text));
+        SetBkColor((HDC)wp, rgb(g_t.field));
+        return (LRESULT)g_b_field;
+    case WM_MEASUREITEM:
+        ((MEASUREITEMSTRUCT*)lp)->itemHeight = S(ui::sz::CONTROL);
+        return TRUE;
+    case WM_DRAWITEM: {
+        const DRAWITEMSTRUCT* d = (const DRAWITEMSTRUCT*)lp;
+        if (d->itemState & ODS_COMBOBOXEDIT) InvalidateRect(d->hwndItem, nullptr, FALSE);   // die geschlossene Anzeige zeichnet combo_proc
+        else draw_choice_item(*d);
+        return TRUE;
+    }
     case WM_NOTIFY: {
         const NMCUSTOMDRAW* d = (const NMCUSTOMDRAW*)lp;
-        if (d->hdr.idFrom != ID_UPD_ON || d->hdr.code != NM_CUSTOMDRAW || d->dwDrawStage != CDDS_PREPAINT) break;
-        paint_switch(*d);
-        return CDRF_SKIPDEFAULT;
+        if (d->hdr.code != NM_CUSTOMDRAW) break;
+        return draw_button(*d);
     }
     case WM_MOUSEWHEEL:
-        scroll_to(scroll_pos() - GET_WHEEL_DELTA_WPARAM(wp) * px(48) / WHEEL_DELTA);
+        scroll_to(scroll_pos() - GET_WHEEL_DELTA_WPARAM(wp) * S(ui::sz::SCROLL_WHEEL) / WHEEL_DELTA);
         return 0;
     case WM_VSCROLL: {
         SCROLLINFO si = { sizeof si, SIF_ALL };
         GetScrollInfo(w, SB_VERT, &si);
         int y = si.nPos;
         switch (LOWORD(wp)) {
-        case SB_LINEUP: y -= px(24); break;
-        case SB_LINEDOWN: y += px(24); break;
+        case SB_LINEUP: y -= S(ui::sz::SCROLL_LINE); break;
+        case SB_LINEDOWN: y += S(ui::sz::SCROLL_LINE); break;
         case SB_PAGEUP: y -= (int)si.nPage; break;
         case SB_PAGEDOWN: y += (int)si.nPage; break;
         case SB_TOP: y = 0; break;
@@ -381,9 +656,26 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         else if (id >= ID_ADDON && (id - ID_ADDON) % 100 >= 50 && HIWORD(wp) == BN_CLICKED) browse(id - 50);
         return 0;
     }
-    case WM_CTLCOLORSTATIC:
-        SetBkMode((HDC)wp, TRANSPARENT);
-        return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        paint_bar(BeginPaint(w, &ps));
+        EndPaint(w, &ps);
+        return 0;
+    }
+    case WM_PRINTCLIENT: paint_bar((HDC)wp); return 0;
+    case WM_NOTIFY: {
+        const NMCUSTOMDRAW* d = (const NMCUSTOMDRAW*)lp;
+        if (d->hdr.code != NM_CUSTOMDRAW) break;
+        return draw_button(*d);
+    }
+    case WM_SETTINGCHANGE:   // hell/dunkel oder hoher Kontrast wurde umgestellt
+        if (wp == SPI_SETHIGHCONTRAST || (lp && !wcscmp((const wchar_t*)lp, L"ImmersiveColorSet"))) apply_theme();
+        break;
+    case WM_SYSCOLORCHANGE:
+    case WM_THEMECHANGED:
+        apply_theme();
+        break;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -409,16 +701,14 @@ int run_settings() {
     auto addons = scan_addons();
     Json cfg;
     if (!read_config(addons, cfg)) { broken(nullptr); return 1; }
-    g_font = make_font(14, FW_NORMAL);
-    g_bold = make_font(14, FW_SEMIBOLD);
-    g_big = make_font(22, FW_SEMIBOLD);
+    for (ui::Font f : { ui::TEXT, ui::BOLD, ui::SMALL, ui::TITLE }) g_f[f] = ui::create_font(f, g_dpi);
+    apply_theme();
 
     HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSW c = {};
     c.lpfnWndProc = proc;
     c.hInstance = inst;
     c.lpszClassName = APP_NAME L".Settings";
-    c.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
     c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     c.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     RegisterClassW(&c);
@@ -429,37 +719,41 @@ int run_settings() {
     RegisterClassW(&pc);
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-    g_main = CreateWindowW(c.lpszClassName, T(APP_NAME L" Einstellungen", APP_NAME L" Settings"), style, 0, 0, px(520), px(400), nullptr, nullptr, inst, nullptr);
+    g_main = CreateWindowW(c.lpszClassName, T(APP_NAME L" Einstellungen", APP_NAME L" Settings"), style, 0, 0, S(ui::sz::WIN_W), px(400), nullptr, nullptr, inst, nullptr);
     SetPropW(g_main, TAG, (HANDLE)data_tag());
-    g_page = CreateWindowExW(WS_EX_CONTROLPARENT, PAGE_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN, 0, 0, px(520), px(300),
+    DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_ROUND;
+    DwmSetWindowAttribute(g_main, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner);
+    apply_theme();   // jetzt auch die Titelleiste
+    g_page = CreateWindowExW(WS_EX_CONTROLPARENT, PAGE_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN, 0, 0, S(ui::sz::WIN_W), px(300),
                              g_main, nullptr, inst, nullptr);
-    int content = px(build(addons, cfg));
+    int content = build(addons, cfg);
 
-    // Knopfleiste unten, immer sichtbar
-    const int bar = 64;
-    HWND line = add(g_main, L"STATIC", L"", SS_ETCHEDHORZ, 0, 0, 0, 0, 0, g_font);   // Trennlinie, Größe unten
-    HWND open = add(g_main, L"BUTTON", T(L"Datei öffnen", L"Open file"), WS_TABSTOP, 24, 0, 130, 32, ID_OPEN, g_font);
-    HWND ok = add(g_main, L"BUTTON", T(L"Speichern", L"Save"), WS_TABSTOP | BS_DEFPUSHBUTTON, 256, 0, 120, 32, IDOK, g_font);
-    HWND cancel = add(g_main, L"BUTTON", T(L"Abbrechen", L"Cancel"), WS_TABSTOP, 384, 0, 112, 32, IDCANCEL, g_font);
-
+    // Größe: so hoch wie der Inhalt, höchstens der Arbeitsbereich (dann mit Scrollleiste); die Knopfleiste unten ist immer sichtbar
+    namespace sz = ui::sz;
+    const int bar = S(2 * sz::BAR_PAD + sz::CONTROL) + S(sz::BORDER), width = S(sz::WIN_W);
     RECT work;
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    RECT r = { 0, 0, px(520), content + px(bar) };
+    RECT r = { 0, 0, width, content + bar };
     AdjustWindowRectExForDpi(&r, style, FALSE, 0, g_dpi);
-    int nc_h = r.bottom - r.top - content - px(bar), nc_w = r.right - r.left - px(520);
-    int view = std::min<int>(content, work.bottom - work.top - nc_h - px(bar));
+    int nc_h = r.bottom - r.top - content - bar, nc_w = r.right - r.left - width;
+    int view = std::min<int>(content, work.bottom - work.top - nc_h - bar);
     bool scrolls = view < content;
-    int cw = px(520) + (scrolls ? GetSystemMetricsForDpi(SM_CXVSCROLL, g_dpi) : 0), ch = view + px(bar);
+    int cw = width + (scrolls ? GetSystemMetricsForDpi(SM_CXVSCROLL, g_dpi) : 0), ch = view + bar;
     int fw = cw + nc_w, fh = ch + nc_h;
+    g_view = view;
     SetWindowPos(g_main, nullptr, work.left + (work.right - work.left - fw) / 2, work.top + (work.bottom - work.top - fh) / 2, fw, fh, SWP_NOZORDER);
     SetWindowPos(g_page, nullptr, 0, 0, cw, view, SWP_NOZORDER);
-    SetWindowPos(line, nullptr, 0, view, cw, 2, SWP_NOZORDER);
-    for (HWND b : { open, ok, cancel }) {
-        RECT br;
-        GetWindowRect(b, &br);
-        MapWindowPoints(nullptr, g_main, (POINT*)&br, 2);
-        SetWindowPos(b, nullptr, br.left, view + px(16), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-    }
+
+    // Knopfleiste: "Datei öffnen" links, "Speichern" und "Abbrechen" rechts (die Fenster lassen außen Platz für den Fokusrahmen)
+    const int F = S(sz::FOCUS_GAP), by = view + S(sz::BORDER) + S(sz::BAR_PAD) - F, bh = S(sz::CONTROL) + 2 * F;
+    ui::Canvas cv(1, 1, g_dpi);
+    auto body_w = [&](const wchar_t* t) { return std::max(S(sz::BUTTON_MIN), cv.text_width(ui::TEXT, t) + 2 * S(sz::BUTTON_PAD)); };
+    const wchar_t *t_open = T(L"Datei öffnen", L"Open file"), *t_ok = T(L"Speichern", L"Save"), *t_cancel = T(L"Abbrechen", L"Cancel");
+    int right = S(sz::WIN_W - sz::MARGIN);
+    make(g_main, L"BUTTON", t_open, WS_TABSTOP, S(sz::MARGIN) - F, by, body_w(t_open) + 2 * F, bh, ID_OPEN, ui::TEXT);
+    int x_cancel = right - body_w(t_cancel), x_ok = x_cancel - S(sz::BUTTON_GAP) - body_w(t_ok);
+    make(g_main, L"BUTTON", t_ok, WS_TABSTOP | BS_DEFPUSHBUTTON, x_ok - F, by, body_w(t_ok) + 2 * F, bh, IDOK, ui::TEXT);
+    make(g_main, L"BUTTON", t_cancel, WS_TABSTOP, x_cancel - F, by, body_w(t_cancel) + 2 * F, bh, IDCANCEL, ui::TEXT);
     SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS, 0, content - 1, (UINT)view, 0 };
     SetScrollInfo(g_page, SB_VERT, &si, TRUE);
 

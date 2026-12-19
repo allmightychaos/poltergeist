@@ -18,15 +18,19 @@ struct Control {
 protected:
     virtual void draw(Canvas& cv, const Theme& t) const = 0;
     virtual RECT focus_rect(const Canvas&) const { return r; }   // leer: der Baustein zeigt den Fokus selbst
+    virtual int focus_radius(const Canvas&, const RECT&) const;  // Rundung des Fokusrahmens
+    RECT body(const Canvas&) const;                              // r ohne den Platz für den Fokusrahmen außen
     bool is(State s) const { return (state & s) != 0; }
     Ink ink(const Theme& t, Ink normal) const;                   // Schriftfarbe je nach Zustand
     void surface(Canvas& cv, const Theme& t, const RECT& at, int radius, Ink base) const;   // Fläche samt Maus darüber/gedrückt
 };
 
+// Button und Choice: r ist das Steuerelement samt Platz für den Fokusrahmen außen (sz::FOCUS_GAP je Seite), gezeichnet wird innen.
 struct Switch : Control {   // Text links, Schalter rechts
-    std::wstring label;
+    std::wstring label, state_text;   // state_text: "An"/"Aus" links vom Schalter (leer: nichts)
     bool on = false;
 protected:
+    int focus_radius(const Canvas&, const RECT& f) const override { return (f.bottom - f.top) / 2; }
     void draw(Canvas&, const Theme&) const override;
     RECT focus_rect(const Canvas&) const override;
     RECT pill(const Canvas&) const;
@@ -36,6 +40,7 @@ struct Button : Control {
     bool primary = false;
 protected:
     void draw(Canvas&, const Theme&) const override;
+    int focus_radius(const Canvas&, const RECT&) const override;
 };
 struct Field : Control {   // Rahmen um ein echtes EDIT, das in inner() liegt und die Farbe Theme::field bekommt
     RECT inner(const Canvas&) const;
@@ -47,6 +52,7 @@ struct Choice : Control {   // geschlossene Auswahl
     std::wstring text;
 protected:
     void draw(Canvas&, const Theme&) const override;
+    int focus_radius(const Canvas&, const RECT&) const override;
 };
 struct MenuRow : Control {
     const wchar_t* icon = L"";

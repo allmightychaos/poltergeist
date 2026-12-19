@@ -27,16 +27,16 @@ static void column(Canvas& cv, int x0, const Theme& t) {
         paint(s, at(x + 25, 108, 50, 24), STATES[i]);
         Button b;
         b.text = L"Abbrechen";
-        paint(b, at(x, 148, 100, sz::CONTROL), STATES[i]);
+        paint(b, at(x, 146, 100, sz::CONTROL + 2 * sz::FOCUS_GAP), STATES[i]);   // Knopf und Auswahl: r samt Platz für den Fokusrahmen
         b.text = L"Speichern";
         b.primary = true;
-        paint(b, at(x, 188, 100, sz::CONTROL), STATES[i]);
+        paint(b, at(x, 186, 100, sz::CONTROL + 2 * sz::FOCUS_GAP), STATES[i]);
         Field f;
         paint(f, at(x, 236, 100, sz::CONTROL), STATES[i]);
         cv.text(TEXT, STATES[i] == DISABLED ? t.off : t.text, L"120", f.inner(cv));   // Stellvertreter für das EDIT
         Choice c;
         c.text = L"Täglich";
-        paint(c, at(x, 280, 100, sz::CONTROL), STATES[i]);
+        paint(c, at(x, 278, 100, sz::CONTROL + 2 * sz::FOCUS_GAP), STATES[i]);
     }
 
     // Menü

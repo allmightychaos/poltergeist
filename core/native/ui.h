@@ -1,6 +1,7 @@
 // Kleine Helfer für die Fenster von Setup und Einstellungen (nur Win32, keine eigene Bibliothek).
 #pragma once
 #include "app.h"
+#include "ui/theme.h"
 
 inline int g_dpi = 96;   // vor dem ersten Fenster setzen: GetDpiForSystem()
 inline int px(int v) { return MulDiv(v, g_dpi, 96); }
@@ -25,4 +26,22 @@ inline const wchar_t* ip_error() {
              L"Keine URL: Nur dieses Gerät im Heimnetz darf danach Befehle an den PC schicken.",
              L"Please enter the local IP address of Home Assistant, for example 192.168.1.10.\n\n"
              L"Not a URL: Only this device on your home network will be allowed to send commands to the PC.");
+}
+
+// Symbol eines Add-ons nach seinem Ordnernamen (nur Zierde; unbekannte bekommen ein allgemeines)
+inline const wchar_t* addon_icon(const std::string& name) {
+    if (name == "unlock") return ui::sym::UNLOCK;
+    if (name == "power") return ui::sym::POWER;
+    if (name == "powerplan") return ui::sym::ENERGY;
+    if (name == "gw2") return ui::sym::GAME;
+    return ui::sym::ADDON;
+}
+
+// Hell oder dunkel nach der Windows-Einstellung für Apps (POLTERGEIST_THEME erzwingt es, nur mit --data)
+inline bool dark_mode() {
+    wchar_t v[8] = L"";
+    if (data_dir_custom() && GetEnvironmentVariableW(L"POLTERGEIST_THEME", v, 8)) return !wcscmp(v, L"dark");
+    DWORD light = 1, n = sizeof light;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &n);
+    return !light;
 }

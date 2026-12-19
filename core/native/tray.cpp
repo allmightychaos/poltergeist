@@ -1,8 +1,8 @@
 // Tray-Symbol (läuft als normaler Benutzer). Alles, was Adminrechte braucht, macht ein kurzlebiger zweiter Aufruf
 // dieser exe nach der Windows-Abfrage. Auch der Dateidialog läuft dort, damit das Tray klein bleibt.
 #include "app.h"
+#include "ui.h"
 #include "ui/flyout.h"
-#include "ui/theme.h"
 #include <commdlg.h>
 #include <imm.h>
 #include <shellapi.h>
@@ -238,24 +238,6 @@ static void CALLBACK exe_changed(HWND w, UINT, UINT_PTR id, DWORD) {
         CloseHandle(pi.hProcess);
         DestroyWindow(w);   // entfernt das Symbol; das neue Tray wartet auf unseren Mutex
     }
-}
-
-// Symbol eines Add-ons nach seinem Ordnernamen (nur Zierde; unbekannte bekommen ein allgemeines)
-static const wchar_t* addon_icon(const std::string& name) {
-    if (name == "unlock") return ui::sym::UNLOCK;
-    if (name == "power") return ui::sym::POWER;
-    if (name == "powerplan") return ui::sym::ENERGY;
-    if (name == "gw2") return ui::sym::GAME;
-    return ui::sym::ADDON;
-}
-
-// Hell oder dunkel nach der Windows-Einstellung für Apps (POLTERGEIST_THEME erzwingt es, nur mit --data)
-static bool dark_mode() {
-    wchar_t v[8] = L"";
-    if (data_dir_custom() && GetEnvironmentVariableW(L"POLTERGEIST_THEME", v, 8)) return !wcscmp(v, L"dark");
-    DWORD light = 1, n = sizeof light;
-    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &n);
-    return !light;
 }
 
 // Steht der Mauszeiger auf unserem Symbol? (POLTERGEIST_ON_ICON stellt das in Tests nach, nur mit --data)

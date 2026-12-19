@@ -65,23 +65,29 @@ void release_fonts() {
     }
 }
 
-static HFONT font_for(Font f, int dpi) {
-    if (built[f] == dpi) return fonts[f];
-    if (fonts[f]) DeleteObject(fonts[f]);
+HFONT create_font(Font f, int dpi) {
     const FontDef& d = FONTS[f];
     HDC dc = CreateCompatibleDC(nullptr);
+    HFONT font = nullptr;
     for (const wchar_t* face : { d.face, d.fallback }) {
-        fonts[f] = CreateFontW(-MulDiv(d.size, dpi, 96) * d.oversample, 0, 0, 0, d.weight, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
-                               CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, face);
+        font = CreateFontW(-MulDiv(d.size, dpi, 96) * d.oversample, 0, 0, 0, d.weight, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
+                           CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, face);
         if (face == d.fallback) break;
         wchar_t got[LF_FACESIZE] = L"";
-        HGDIOBJ prev = SelectObject(dc, fonts[f]);
+        HGDIOBJ prev = SelectObject(dc, font);
         GetTextFaceW(dc, LF_FACESIZE, got);
         SelectObject(dc, prev);
         if (!_wcsicmp(got, face)) break;
-        DeleteObject(fonts[f]);
+        DeleteObject(font);
     }
     DeleteDC(dc);
+    return font;
+}
+
+static HFONT font_for(Font f, int dpi) {
+    if (built[f] == dpi) return fonts[f];
+    if (fonts[f]) DeleteObject(fonts[f]);
+    fonts[f] = create_font(f, dpi);
     built[f] = dpi;
     return fonts[f];
 }
@@ -99,7 +105,12 @@ void Canvas::text(Font font, Ink c, const wchar_t* str, const RECT& r, UINT flag
     SetBkMode(md, TRANSPARENT);
     SetTextColor(md, RGB(255, 255, 255));
     RECT all = { 0, 0, mw, mh };
-    DrawTextW(md, str, -1, &all, flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    if (flags & DT_WORDBREAK) {   // mehrzeilig: selbst senkrecht mittig
+        RECT calc = { 0, 0, mw, 0 };
+        DrawTextW(md, str, -1, &calc, flags | DT_CALCRECT | DT_NOPREFIX);
+        all.top = std::max<int>(0, (mh - calc.bottom) / 2);
+        DrawTextW(md, str, -1, &all, flags | DT_NOPREFIX);
+    } else DrawTextW(md, str, -1, &all, flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     GdiFlush();
     // leichte Kontrastanhebung, damit dünne Striche nicht blass wirken (dunkle Schrift mehr als helle)
     bool light = c.r + c.g + c.b > 3 * 127;
@@ -123,6 +134,14 @@ int Canvas::text_width(Font font, const wchar_t* str) const {
     GetTextExtentPoint32W(dc, str, (int)wcslen(str), &size);
     SelectObject(dc, prev);
     return size.cx / FONTS[font].oversample;
+}
+
+int Canvas::text_height(Font font, const wchar_t* str, int max_w) const {
+    HGDIOBJ prev = SelectObject(dc, font_for(font, dpi));
+    RECT r = { 0, 0, max_w * FONTS[font].oversample, 0 };
+    DrawTextW(dc, str, -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(dc, prev);
+    return r.bottom / FONTS[font].oversample;
 }
 
 void Canvas::copy_to(HDC target) const {
