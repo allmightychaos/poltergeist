@@ -319,12 +319,15 @@ int pin_dialog() {
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);   // dwmapi.dll wird verzögert geladen (LoadLibraryEx mit Flags 0): nur aus System32, wie im Kern
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     g_dpi = (int)GetDpiForSystem();
-    WNDCLASSW c = {};
+    WNDCLASSEXW c = { sizeof c };
     c.lpfnWndProc = proc;
     c.hInstance = GetModuleHandleW(nullptr);
     c.lpszClassName = L"Poltergeist.Pin";
     c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    RegisterClassW(&c);
+    // Symbol (unlock.rc) für Titelleiste (klein) und Taskleiste (groß)
+    c.hIcon = (HICON)LoadImageW(c.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
+    c.hIconSm = (HICON)LoadImageW(c.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+    RegisterClassExW(&c);
     // Maße (96 dpi aus theme.h): Beschreibung, Karte mit zwei Zeilen, Fehlermeldung, Knopfleiste
     g_font = create_font();
     const wchar_t* info = T(L"Mit dieser PIN entsperrt sich der PC auf Befehl. Sie wird verschlüsselt gespeichert und verlässt den PC nicht.", L"The PC uses this PIN to unlock itself on command. It is stored encrypted and never leaves the PC.");

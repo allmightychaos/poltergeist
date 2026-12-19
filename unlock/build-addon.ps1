@@ -10,7 +10,8 @@ New-Item -ItemType Directory $dir, $obj -Force | Out-Null
 @"
 @echo off
 call "$vs\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul
-cl /nologo /utf-8 /std:c++17 /EHsc /W4 /O1 /MT /guard:cf /DUNICODE /D_UNICODE /Fo"$obj\\" /Fe"$dir\$name.exe" "$PSScriptRoot\native\*.cpp" /link /MANIFEST:EMBED /guard:cf /DEPENDENTLOADFLAG:0x800 /DELAYLOAD:dwmapi.dll $libs
+rc /nologo /fo "$obj\app.res" "$PSScriptRoot\native\unlock.rc"
+cl /nologo /utf-8 /std:c++17 /EHsc /W4 /O1 /MT /guard:cf /DUNICODE /D_UNICODE /Fo"$obj\\" /Fe"$dir\$name.exe" "$PSScriptRoot\native\*.cpp" "$obj\app.res" /link /MANIFEST:EMBED /guard:cf /DEPENDENTLOADFLAG:0x800 /DELAYLOAD:dwmapi.dll $libs
 "@ | Set-Content "$obj\build.bat" -Encoding Default
 cmd /c "`"$obj\build.bat`""
 if ($LASTEXITCODE) { throw "Build fehlgeschlagen" }

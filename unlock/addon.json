@@ -7,6 +7,8 @@
   "setup_again": "PIN ändern…",
   "setup_again_en": "Change PIN…",
   "setup_file": "pin_file",
+  "setup_done": "PIN ist hinterlegt.",
+  "setup_done_en": "A PIN is set.",
   "defaults": {"enabled": false, "pin_file": "C:\\ProgramData\\Poltergeist\\unlock.pin", "press_enter": false},
   "settings": [{"key": "press_enter", "label": "Nach der PIN die Eingabetaste drücken", "label_en": "Press Enter after the PIN"}],
   "actions": {"unlock": {"auth": "challenge", "rate_limit": 60, "title": "Entsperren", "title_en": "Unlock", "icon": "mdi:lock-open-variant"}},

@@ -14,6 +14,7 @@ Nicht geprüft: Entsperren aus Kaltstart, aus Standby und bei ausgeschaltetem Mo
 | `addon.json` | Manifest: Aktion `unlock` (Challenge, Rate-Limit 60 s), Status `locked`, Einrichten-Schritt, Einstellungen |
 | `native/unlock.cpp` | `unlock.exe unlock` / `type`: Sperre prüfen, Helfer starten, PIN tippen |
 | `native/pin_dialog.cpp` | `unlock.exe setup`: Fenster zum Hinterlegen der PIN |
+| `native/unlock.rc`, `poltergeist.ico` | Symbol der exe und des Fensters (eigene Kopie) |
 | `build-addon.ps1` | baut `unlock.exe` und packt `unlock.zip` (Visual Studio 2022 mit C++) |
 | `tests/` | Tests für das PIN-Fenster |
 
@@ -27,7 +28,8 @@ Nicht geprüft: Entsperren aus Kaltstart, aus Standby und bei ausgeschaltetem Mo
 
 ## PIN hinterlegen
 
-Tray-Symbol → "Entsperren: PIN hinterlegen…" (danach "Entsperren: PIN ändern…"), Windows-Abfrage bestätigen, die PIN zweimal eingeben (4 bis 12 Ziffern).
+Tray-Symbol → "Entsperren: PIN hinterlegen…" Windows-Abfrage bestätigen (danach "Entsperren: PIN ändern…": erst ein kleines Fenster
+"PIN ist hinterlegt", die Windows-Abfrage kommt beim Knopf "PIN ändern…"), die PIN zweimal eingeben (4 bis 12 Ziffern).
 Die PIN wird nur mit DPAPI (Machine-Scope) verschlüsselt gespeichert. Die Datei entsteht zuerst als Nebendatei mit den Rechten SYSTEM und Administratoren
 und ersetzt dann die alte, sodass bei einem Fehler die alte PIN bleibt. Erfolg schaltet das Add-on ein.
 

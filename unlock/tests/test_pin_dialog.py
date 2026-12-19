@@ -209,6 +209,15 @@ class PinDialog(unittest.TestCase):
             u.PostMessageW(w, WM_COMMAND, IDCANCEL, 0)
             self.assertEqual(p.wait(5), 1)
 
+    def test_fenster_hat_das_symbol(self):
+        p, w = self.open()
+        u.GetClassLongPtrW.restype = ctypes.c_void_p
+        u.GetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        for index in (-14, -34):   # GCLP_HICON (Taskleiste), GCLP_HICONSM (Titelleiste)
+            self.assertTrue(u.GetClassLongPtrW(w, index), index)
+        u.PostMessageW(w, WM_COMMAND, IDCANCEL, 0)
+        self.assertEqual(p.wait(5), 1)
+
     def test_ordner_fehlt(self):
         p, w = self.open(self.dir / "gibtsnicht" / "unlock.pin")
         self.submit(w, "1234", "1234")
