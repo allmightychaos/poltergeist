@@ -4,6 +4,14 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.7.10 – 2026-12-19
+
+- Einstellungen und "Add-on hinzufügen…" öffnen ohne Windows-Abfrage. Sie kommt erst, wenn etwas geändert wird: bei "Speichern" (mit Schild; ohne Änderung keine Abfrage) bzw. nach der Dateiauswahl zum Kopieren. "Abbrechen" und Schließen fragen nie.
+- Dafür schreibt der Host die nicht geheimen Werte (HA-Adresse, Update-Häufigkeit, je Add-on ein/aus und die Felder aus "settings") nach `public\settings.json`; Token, Geheimnis, Verbindungscode und PIN stehen dort nie. Die Änderungen gehen in der Befehlszeile an den erhöhten Prozess, der alles neu prüft; Add-on-Dateien kopiert er nur, wenn ihre Prüfsumme noch zur Auswahl passt.
+- Ist ein Add-on schon eingerichtet (PIN hinterlegt), öffnet "… ändern…" zuerst ein kleines Fenster; die Windows-Abfrage kommt erst beim Knopf darin. Neu im Manifest, optional: `setup_done` / `setup_done_en` (Text dieses Fensters).
+- Add-on Entsperren: Das PIN-Fenster hat jetzt das Poltergeist-Symbol in Titelleiste und Taskleiste.
+- Version 0.7.10.
+
 ## 0.7.9 – 2026-12-19
 
 - Installationsfenster und PIN-Fenster (Add-on Entsperren) sind im Windows-11-Stil neu gezeichnet: hell und dunkel nach der Windows-Einstellung samt dunkler Titelleiste, hoher Kontrast mit den Systemfarben, Knopfleiste unten. Felder, Prüfungen, Installation und das Speichern der PIN sind unverändert.
