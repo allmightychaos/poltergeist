@@ -73,7 +73,7 @@ void Button::draw(Canvas& cv, const Theme& t) const {
     RECT b = body(cv);
     surface(cv, t, b, radius, accent ? t.accent : t.button);
     cv.shape(b, radius, accent ? t.accent : t.line, cv.s(sz::BORDER));
-    cv.text(TEXT, ink(t, primary ? t.on_accent : t.text), text.c_str(), b, DT_CENTER);
+    cv.text(TEXT, ink(t, primary ? t.on_accent : t.text), text.c_str(), { b.left + lead, b.top, b.right, b.bottom }, DT_CENTER);
 }
 
 int Choice::focus_radius(const Canvas& cv, const RECT&) const { return cv.s(sz::RADIUS + sz::FOCUS_GAP); }

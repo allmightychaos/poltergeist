@@ -38,6 +38,7 @@ protected:
 struct Button : Control {
     std::wstring text;
     bool primary = false;
+    int lead = 0;   // Pixel links neben dem Text für ein Symbol, das das Fenster selbst zeichnet (Windows-Schild)
 protected:
     void draw(Canvas&, const Theme&) const override;
     int focus_radius(const Canvas&, const RECT&) const override;

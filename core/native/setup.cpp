@@ -2,14 +2,17 @@
 // Es gibt kein eigenes Setup-Programm: Die exe installiert sich selbst nach C:\Program Files.
 #include "app.h"
 #include "ui.h"
+#include "ui/control.h"
 #include <ws2tcpip.h>
 #include <aclapi.h>
 #include <commctrl.h>
+#include <dwmapi.h>
 #include <sddl.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <winver.h>
 #include <tlhelp32.h>
+#include <windowsx.h>
 #include <algorithm>
 #include <filesystem>
 namespace fs = std::filesystem;
@@ -321,18 +324,136 @@ static bool missing(const std::wstring& path) {
     return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
 }
 
-static HFONT g_font, g_big;
+// Aussehen: Windows-11-Stil aus ui/ (wie das Einstellungsfenster). Beschriftungen, Feld und Knöpfe sind echte Steuerelemente.
 static HWND g_title, g_text, g_label, g_ip, g_ok, g_cancel;
 static bool g_done = false, g_same = false, g_need_ip = true;   // g_need_ip: false beim Aktualisieren, die Adresse steht schon in der Config
-static const DWORD STYLE = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+static const DWORD STYLE = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+static ui::Theme g_t;
+static HBRUSH g_b_window, g_b_card, g_b_field;
+static HFONT g_font, g_big;
+static RECT g_card, g_frame;   // Karte um Adresse und Feld, Rahmen des Felds (leer: ausgeblendet)
+static int g_view;             // Höhe über der Knopfleiste
 
-// Knöpfe auf Höhe by (96 dpi) setzen und das Fenster dazu passend hoch machen
-static void layout(HWND w, int by) {
-    SetWindowPos(g_ok, nullptr, px(204), px(by), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-    SetWindowPos(g_cancel, nullptr, px(332), px(by), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-    RECT r = { 0, 0, px(468), px(by + 54) };
+static HBRUSH brush(ui::Ink c) { return CreateSolidBrush(RGB(c.r, c.g, c.b)); }
+static COLORREF rgb(ui::Ink c) { return RGB(c.r, c.g, c.b); }
+
+// Farben nach Windows (hell/dunkel/hoher Kontrast), beim Öffnen und wenn Windows sie ändert
+static void apply_theme(HWND w) {
+    bool dark = dark_mode();
+    g_t = ui::theme(dark);
+    HBRUSH old[] = { g_b_window, g_b_card, g_b_field };
+    g_b_window = brush(g_t.window);
+    g_b_card = brush(g_t.card);
+    g_b_field = brush(g_t.field);
+    for (HBRUSH b : old) if (b) DeleteObject(b);
+    BOOL title = dark && !g_t.contrast;   // dunkle Titelleiste
+    DwmSetWindowAttribute(w, DWMWA_USE_IMMERSIVE_DARK_MODE, &title, sizeof title);
+    RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+static std::wstring text_of(HWND h) {
+    int n = GetWindowTextLengthW(h);
+    std::wstring s(n + 1, 0);
+    s.resize(GetWindowTextW(h, s.data(), n + 1));
+    return s;
+}
+
+// Alles untereinander anordnen (Höhen nach dem Text) und das Fenster dazu passend hoch machen.
+// Nach der Installation (g_done) gibt es kein Adressfeld, ohne "Neu installieren" nur noch einen Knopf.
+static void layout(HWND w) {
+    namespace sz = ui::sz;
+    const int W = px(sz::SETUP_W), L = px(sz::MARGIN), cw = W - 2 * L, F = px(sz::FOCUS_GAP), C = px(sz::CONTROL);
+    ui::Canvas cv(1, 1, g_dpi);
+    auto place = [](HWND h, int x, int y, int cx, int cy) { SetWindowPos(h, nullptr, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE); };
+    int y = px(sz::ROW_PAD_X);
+    place(g_title, L, y, cw, px(sz::TITLE_H));
+    y += px(sz::TITLE_H + sz::BUTTON_GAP);
+    int th = cv.text_height(ui::TEXT, text_of(g_text).c_str(), cw);
+    place(g_text, L, y, cw, th);
+    y += th;
+    bool ip = g_need_ip && !g_done;
+    g_card = g_frame = {};
+    if (ip) {
+        int x = L + px(sz::ROW_PAD_X), iw = cw - 2 * px(sz::ROW_PAD_X), lh = cv.text_height(ui::TEXT, ip_label(), iw);
+        y += px(sz::HEAD_TOP);
+        int top = y;
+        y += px(sz::ROW_PAD_Y);
+        place(g_label, x, y, iw, lh);
+        y += lh + px(sz::LABEL_GAP);
+        g_frame = { x, y, x + px(sz::IP_W), y + C };
+        ui::Field f;
+        f.r = g_frame;
+        RECT in = f.inner(cv);
+        place(g_ip, in.left, in.top, in.right - in.left, in.bottom - in.top);
+        y += C + px(sz::ROW_PAD_Y);
+        g_card = { L, top, L + cw, y };
+    }
+    for (HWND h : { g_label, g_ip }) ShowWindow(h, ip ? SW_SHOW : SW_HIDE);
+    g_view = y + px(sz::PAGE_BOTTOM);
+
+    // Knopfleiste rechtsbündig (die Fenster lassen außen Platz für den Fokusrahmen)
+    bool one = g_done && !g_same;
+    ShowWindow(g_cancel, one ? SW_HIDE : SW_SHOW);
+    int shield = g_done ? 0 : px(sz::ICON + sz::BUTTON_GAP);
+    auto body_w = [&](HWND h, int extra) { return std::max(px(sz::BUTTON_MIN), cv.text_width(ui::TEXT, text_of(h).c_str()) + extra + 2 * px(sz::BUTTON_PAD)); };
+    int by = g_view + px(sz::BORDER + sz::BAR_PAD) - F, right = W - L;
+    if (!one) {
+        int bw = body_w(g_cancel, 0);
+        place(g_cancel, right - bw - F, by, bw + 2 * F, C + 2 * F);
+        right -= bw + px(sz::BUTTON_GAP);
+    }
+    int bw = body_w(g_ok, shield);
+    place(g_ok, right - bw - F, by, bw + 2 * F, C + 2 * F);
+
+    RECT r = { 0, 0, W, g_view + px(sz::BORDER + 2 * sz::BAR_PAD) + C };
     AdjustWindowRectExForDpi(&r, STYLE, FALSE, 0, g_dpi);
     SetWindowPos(w, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
+    RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+static void paint(HWND w, HDC dc) {
+    RECT rc;
+    GetClientRect(w, &rc);
+    ui::Canvas cv(rc.right, rc.bottom, g_dpi);
+    cv.fill(g_t.window);
+    if (!IsRectEmpty(&g_card)) {
+        ui::Card card;
+        card.r = g_card;
+        card.paint(cv, g_t);
+        ui::Field f;
+        f.r = g_frame;
+        if (GetFocus() == g_ip) f.state = ui::FOCUS;
+        f.paint(cv, g_t);
+    }
+    cv.shape({ 0, g_view, rc.right, rc.bottom }, 0, g_t.card);
+    cv.shape({ 0, g_view, rc.right, g_view + px(ui::sz::BORDER) }, 0, g_t.line);
+    cv.copy_to(dc);
+}
+
+// Knöpfe zeichnen wir selbst; solange "OK" installiert (also die Windows-Abfrage kommt), mit dem Schild von Windows
+static LRESULT draw_button(const NMCUSTOMDRAW& d) {
+    if (d.dwDrawStage != CDDS_PREERASE && d.dwDrawStage != CDDS_PREPAINT) return CDRF_DODEFAULT;
+    HWND h = d.hdr.hwndFrom;
+    RECT rc;
+    GetClientRect(h, &rc);
+    ui::Canvas cv(rc.right, rc.bottom, g_dpi);
+    cv.fill(g_t.card);
+    ui::Button b;
+    b.r = rc;
+    b.state = ui::native_state(d);
+    if (!IsWindowEnabled(h)) b.state |= ui::DISABLED;
+    b.text = text_of(h);
+    b.primary = h == g_ok;
+    int size = px(ui::sz::ICON);
+    if (h == g_ok && !g_done) b.lead = size + px(ui::sz::BUTTON_GAP);
+    b.paint(cv, g_t);
+    cv.copy_to(d.hdc);
+    if (b.lead) {   // Schild und Text stehen zusammen in der Mitte
+        int x = (rc.right - b.lead - cv.text_width(ui::TEXT, b.text.c_str())) / 2;
+        HICON shield = (HICON)LoadImageW(nullptr, IDI_SHIELD, IMAGE_ICON, size, size, LR_SHARED);
+        DrawIconEx(d.hdc, x, (rc.bottom - size) / 2, shield, size, size, 0, nullptr, DI_NORMAL);
+    }
+    return CDRF_SKIPDEFAULT;
 }
 
 static void start_install(HWND w) {
@@ -373,16 +494,14 @@ static void start_install(HWND w) {
                 L"The settings (config.json) are missing. A new token will be created, which you\u2019ll need to enter in Home Assistant again. Please enter the Home Assistant address and choose \u201cUpdate\u201d again.")
             : T(L"Die gespeicherte Adresse von Home Assistant fehlt oder ist ungültig. Bitte trage sie ein und wähle noch einmal „Aktualisieren“.",
                 L"The saved Home Assistant address is missing or invalid. Please enter it and choose \u201cUpdate\u201d again."));
-        SetWindowPos(g_label, nullptr, px(24), px(150), 0, 0, SWP_NOSIZE | SWP_NOZORDER);   // unter den längeren Text
-        SetWindowPos(g_ip, nullptr, px(24), px(174), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-        for (HWND h : { g_label, g_ip }) ShowWindow(h, SW_SHOW);
-        layout(w, 214);
+        layout(w);
         SetFocus(g_ip);
         return;
     }
     if (code == EXIT_BAD_CONFIG) {
         SetWindowTextW(g_text, T(L"Die Einstellungsdatei (config.json im Datenordner) ist beschädigt. Es wurde nichts geändert. Bitte repariere oder lösche sie.",
                                  L"The settings file (config.json in the data folder) is damaged. Nothing was changed. Please repair or delete it."));
+        layout(w);
         return;
     }
     if (code) {
@@ -390,6 +509,7 @@ static void start_install(HWND w) {
         if (GetFileAttributesW(tray.c_str()) != INVALID_FILE_ATTRIBUTES) ShellExecuteW(nullptr, L"open", tray.c_str(), nullptr, nullptr, SW_SHOWNORMAL);   // läuft es noch, beendet es sich sofort
         SetWindowTextW(g_text, T(L"Nicht installiert. Die Installation braucht Administratorrechte: Bitte noch einmal versuchen und die Windows-Abfrage bestätigen.",
                                  L"Not installed. Installation needs administrator permissions: please try again and confirm the Windows prompt."));
+        layout(w);
         return;
     }
     g_done = true;
@@ -400,11 +520,8 @@ static void start_install(HWND w) {
                                  L"„Ausgeblendete Symbole“ (kleiner Pfeil nach oben). Dort fügst du als Nächstes deine Add-ons hinzu.",
                              APP_NAME L" is running and will start with Windows from now on.\n\nYou\u2019ll find its icon at the bottom right of the taskbar under "
                              L"\u201cShow hidden icons\u201d (small arrow pointing up). Add your add-ons from there next."));
-    SetWindowPos(g_text, nullptr, 0, 0, px(420), px(120), SWP_NOMOVE | SWP_NOZORDER);
-    for (HWND h : { g_label, g_ip, g_cancel }) ShowWindow(h, SW_HIDE);
-    layout(w, 214);
-    SendMessageW(g_ok, BCM_SETSHIELD, 0, FALSE);
     SetWindowTextW(g_ok, T(L"Schließen", L"Close"));
+    layout(w);
     SetFocus(g_ok);
 }
 
@@ -413,6 +530,7 @@ enum { ID_REINSTALL = 102 };
 static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_COMMAND:
+        if (lp == (LPARAM)g_ip && (HIWORD(wp) == EN_SETFOCUS || HIWORD(wp) == EN_KILLFOCUS)) InvalidateRect(w, &g_frame, FALSE);
         if (LOWORD(wp) == IDOK) { if (g_done) DestroyWindow(w); else if (IsWindowEnabled(g_ok)) start_install(w); }
         if (LOWORD(wp) == IDCANCEL) DestroyWindow(w);
         if (LOWORD(wp) == ID_REINSTALL) {   // schon installiert und läuft: die Knöpfe werden zu denen des Aktualisierens
@@ -421,13 +539,43 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             SetWindowTextW(g_ok, T(L"Neu installieren", L"Reinstall"));
             SetWindowTextW(g_cancel, T(L"Abbrechen", L"Cancel"));
             SetWindowLongPtrW(g_cancel, GWLP_ID, IDCANCEL);
-            SendMessageW(g_ok, BCM_SETSHIELD, 0, TRUE);
+            layout(w);
             start_install(w);
         }
         return 0;
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        paint(w, BeginPaint(w, &ps));
+        EndPaint(w, &ps);
+        return 0;
+    }
+    case WM_PRINTCLIENT: paint(w, (HDC)wp); return 0;
     case WM_CTLCOLORSTATIC:
         SetBkMode((HDC)wp, TRANSPARENT);
-        return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+        SetTextColor((HDC)wp, rgb(g_t.text));
+        return (LRESULT)((HWND)lp == g_label ? g_b_card : g_b_window);
+    case WM_CTLCOLOREDIT:
+        SetTextColor((HDC)wp, rgb(g_t.text));
+        SetBkColor((HDC)wp, rgb(g_t.field));
+        return (LRESULT)g_b_field;
+    case WM_NOTIFY: {
+        const NMCUSTOMDRAW* d = (const NMCUSTOMDRAW*)lp;
+        if (d->hdr.code != NM_CUSTOMDRAW) break;
+        return draw_button(*d);
+    }
+    case WM_LBUTTONDOWN: {   // Klick in den Rand des Eingabefelds gilt dem Feld
+        POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        if (PtInRect(&g_frame, p)) SetFocus(g_ip);
+        break;
+    }
+    case WM_SETTINGCHANGE:   // hell/dunkel oder hoher Kontrast wurde umgestellt
+        if (wp == SPI_SETHIGHCONTRAST || (lp && !wcscmp((const wchar_t*)lp, L"ImmersiveColorSet"))) apply_theme(w);
+        break;
+    case WM_SYSCOLORCHANGE:
+    case WM_THEMECHANGED:
+        apply_theme(w);
+        break;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -439,13 +587,12 @@ int run_setup_window() {
     INITCOMMONCONTROLSEX icc = { sizeof icc, ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
     g_dpi = (int)GetDpiForSystem();
-    g_font = make_font(14, FW_NORMAL);
-    g_big = make_font(22, FW_SEMIBOLD);
+    g_font = ui::create_font(ui::TEXT, g_dpi);
+    g_big = ui::create_font(ui::TITLE, g_dpi);
     WNDCLASSW c = {};
     c.lpfnWndProc = proc;
     c.hInstance = GetModuleHandleW(nullptr);
     c.lpszClassName = APP_NAME L".Setup";
-    c.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
     c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     c.hIcon = LoadIconW(c.hInstance, MAKEINTRESOURCEW(1));
     RegisterClassW(&c);
@@ -453,17 +600,21 @@ int run_setup_window() {
     g_need_ip = !update;
     // Programm fehlt, aber Einstellungsordner oder Add-ons sind da und config.json fehlt sicher: Token und Geheimnis werden neu erzeugt
     bool lost = !update && missing(data_dir() + L"\\config.json") && (!missing(data_dir()) || !missing(install_dir() + L"\\addons"));
-    int extra = lost ? 72 : 0;   // Platz für den längeren Text (deutsch: 5 Zeilen)
     int old[4];
     bool installed = update && installed_version(install_dir() + L"\\" APP_NAME L".exe", old);
     int now[4] = { APP_VERSION_NUM };
     g_same = installed && host_running() && !memcmp(old, now, sizeof old);
-    RECT r = { 0, 0, px(468), px((update ? 198 : 268) + extra) };
-    AdjustWindowRectExForDpi(&r, STYLE, FALSE, 0, g_dpi);
-    int cx = r.right - r.left, cy = r.bottom - r.top;
-    HWND w = CreateWindowW(c.lpszClassName, T(APP_NAME L" einrichten", APP_NAME L" Setup"), STYLE, (GetSystemMetrics(SM_CXSCREEN) - cx) / 2,
-                           (GetSystemMetrics(SM_CYSCREEN) - cy) / 2, cx, cy, nullptr, nullptr, c.hInstance, nullptr);
-    g_title = add(w, L"STATIC", g_same ? T(APP_NAME L" ist installiert", APP_NAME L" is installed") : update ? T(APP_NAME L" aktualisieren", L"Update " APP_NAME) : T(APP_NAME L" installieren", L"Install " APP_NAME), 0, 24, 20, 420, 32, 0, g_big);
+    HWND w = CreateWindowW(c.lpszClassName, T(APP_NAME L" einrichten", APP_NAME L" Setup"), STYLE, 0, 0, px(ui::sz::SETUP_W), px(ui::sz::SETUP_W), nullptr, nullptr, c.hInstance, nullptr);
+    DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_ROUND;
+    DwmSetWindowAttribute(w, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner);
+    apply_theme(w);
+    // Größe und Platz setzt layout()
+    auto make = [w](const wchar_t* cls, const wchar_t* text, DWORD style, int id, HFONT font) {
+        HWND h = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0, w, (HMENU)(INT_PTR)id, nullptr, nullptr);
+        SendMessageW(h, WM_SETFONT, (WPARAM)font, TRUE);
+        return h;
+    };
+    g_title = make(L"STATIC", g_same ? T(APP_NAME L" ist installiert", APP_NAME L" is installed") : update ? T(APP_NAME L" aktualisieren", L"Update " APP_NAME) : T(APP_NAME L" installieren", L"Install " APP_NAME), SS_NOPREFIX, 0, g_big);
     std::wstring line = installed ? version_line(old) : L"";
     std::wstring body = g_same ? std::wstring(T(APP_NAME L" " APP_VERSION L" ist schon installiert und läuft.", APP_NAME L" " APP_VERSION L" is already installed and running."))
         : update ? line + T(L"Die Adresse von Home Assistant, deine Einstellungen und Add-ons bleiben erhalten.", L"The Home Assistant address, your settings and add-ons will be kept.")
@@ -471,15 +622,17 @@ int run_setup_window() {
                          L"Home Assistant will then be able to send commands to this PC. What the PC can do depends on the add-ons you install.")) +
           (lost ? T(L"\n\nDie Einstellungen (config.json) fehlen. Es werden ein neuer Token und ein neues Geheimnis erzeugt, die du in Home Assistant neu eintragen musst.",
                     L"\n\nThe settings (config.json) are missing. A new token and a new secret will be created, which you\u2019ll need to enter in Home Assistant again.") : L"");
-    g_text = add(w, L"STATIC", body.c_str(), SS_NOPREFIX, 24, 60, 420, update ? 80 : 44 + extra, 0, g_font);
-    g_label = add(w, L"STATIC", ip_label(), 0, 24, 118 + extra, 420, 22, 0, g_font);
-    g_ip = add(w, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 24, 142 + extra, 200, 28, 100, g_font);
+    g_text = make(L"STATIC", body.c_str(), SS_NOPREFIX, 0, g_font);
+    g_label = make(L"STATIC", ip_label(), 0, 0, g_font);
+    g_ip = make(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 100, g_font);
     SendMessageW(g_ip, EM_SETCUEBANNER, TRUE, (LPARAM)ip_cue());   // bleibt sichtbar, bis getippt wird
-    g_ok = add(w, L"BUTTON", g_same ? T(L"Schließen", L"Close") : update ? T(L"Aktualisieren", L"Update") : T(L"Installieren", L"Install"), WS_TABSTOP | BS_DEFPUSHBUTTON, 204, update ? 144 : 214 + extra, 120, 32, IDOK, g_font);
-    g_cancel = add(w, L"BUTTON", g_same ? T(L"Neu installieren", L"Reinstall") : T(L"Abbrechen", L"Cancel"), WS_TABSTOP, 332, update ? 144 : 214 + extra, 112, 32, g_same ? ID_REINSTALL : IDCANCEL, g_font);
+    g_ok = make(L"BUTTON", g_same ? T(L"Schließen", L"Close") : update ? T(L"Aktualisieren", L"Update") : T(L"Installieren", L"Install"), WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK, g_font);
+    g_cancel = make(L"BUTTON", g_same ? T(L"Neu installieren", L"Reinstall") : T(L"Abbrechen", L"Cancel"), WS_TABSTOP, g_same ? ID_REINSTALL : IDCANCEL, g_font);
     if (g_same) g_done = true;   // "Schließen" beendet nur das Fenster
-    else SendMessageW(g_ok, BCM_SETSHIELD, 0, TRUE);
-    if (update) for (HWND h : { g_label, g_ip }) ShowWindow(h, SW_HIDE);
+    layout(w);
+    RECT r;
+    GetWindowRect(w, &r);
+    SetWindowPos(w, nullptr, (GetSystemMetrics(SM_CXSCREEN) - (r.right - r.left)) / 2, (GetSystemMetrics(SM_CYSCREEN) - (r.bottom - r.top)) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
     ShowWindow(w, SW_SHOWNORMAL);
     SetForegroundWindow(w);
     SetFocus(update ? g_ok : g_ip);
