@@ -4,6 +4,10 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.7.1 – 2026-12-19
+
+- Home Assistant erfährt jetzt sofort, wenn der PC heruntergefahren oder neu gestartet wird: Der Host hört auf das Ereignis 1074 im Systemprotokoll. Die bisherige Meldung (`WM_ENDSESSION`) kam nie an. Ein abgebrochenes Herunterfahren korrigiert die nächste Abfrage. Dafür lädt der Host zusätzlich `wevtapi.dll` (gemessen rund 0,1 MB private Bytes).
+
 ## 0.7.0 – 2026-12-18
 
 - **Auto-Updates, nur auf Klick**. Der Host startet 10 min nach dem Start, dann alle 24 h und auf Anforderung (Tray "Nach Updates suchen") den Hilfsprozess `--update-check`, der als einziger WinHTTP lädt (verzögert; Host-RAM unverändert) und `releases/latest` von `allmightychaos/poltergeist` abfragt (Vorabversionen nur mit `update_channel: "pre"`). Ergebnis: `update-check.json` im Datenordner und `public\update.json` für das Tray (einziger Teil des Datenordners, den Benutzer lesen dürfen).
