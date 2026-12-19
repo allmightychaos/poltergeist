@@ -43,7 +43,7 @@ das Setup vor jeder Änderung ab; ein späterer Fehler startet den bisherigen Ho
 Fassung (kein neuer Token). Fehlt sie bei laufendem Host, stellt der Host sie aus seiner letzten gültigen Fassung wieder her (gleicher Token und Geheimnis).
 Ist das Programm weg, aber Daten oder Add-ons da und `config.json` fehlt, sagt das Setup, dass Token und Geheimnis neu erzeugt werden. Deinstallieren: Windows-Einstellungen → Apps.
 
-**Einstellungen:** Tray-Symbol → "Einstellungen…" (Windows-Abfrage). Das Fenster zeigt die HA-Adresse, die Suche nach Updates (Schalter, "Täglich"/"Wöchentlich", letzte Suche), je Add-on einen Schalter "ein/aus" und die Felder
+**Einstellungen:** Tray-Symbol → "Einstellungen…" (ohne Windows-Abfrage; sie kommt erst bei "Speichern", wenn sich etwas geändert hat, und bei "Datei öffnen"). Das Fenster zeigt die HA-Adresse, die Suche nach Updates (Schalter, "Täglich"/"Wöchentlich", letzte Suche), je Add-on einen Schalter "ein/aus" und die Felder
 aus `settings` im Manifest. Gespeichert wird nur, was geändert wurde, und nur mit gültigen Werten. Eine geänderte HA-Adresse stellt auch die Firewall-Regel um.
 Token und Geheimnis zeigt das Fenster nie. "Datei öffnen" öffnet `config.json` im Editor.
 
@@ -87,7 +87,7 @@ Poltergeist prüft die GitHub-Releases und meldet neue Versionen. **Installiert 
 
 - **Prüfen:** automatisch laut `update_check` in `config.json` (Einstellungsfenster, Abschnitt "Updates"): `"daily"` (Standard, auch bei fehlendem oder ungültigem Wert) 10 min nach dem Start des Hosts, dann alle 24 h; `"weekly"` erst 7 Tage nach der letzten Suche, frühestens 10 min nach dem Start; `"off"` gar nicht. Eine Änderung wirkt ohne Neustart, spätestens nach einer Stunde. Immer möglich ist Tray → "Nach Updates suchen". Der Host startet dafür kurz `Poltergeist.exe --update-check`; nur dieser Hilfsprozess lädt WinHTTP, der Host bleibt so klein wie vorher. Quelle fest im Code: `releases/latest` von `allmightychaos/poltergeist`. Vorabversionen nur mit `"update_channel": "pre"` in `config.json`.
 - **Melden:** Tray-Benachrichtigung einmal je neuer Version und Menüpunkt "Update auf X installieren"; `update` in `/status` und `/info` (`installed`, `latest`, `available`, `notes_url`, `checked`, `error`, `state`, `result`); in Home Assistant die Update-Entität der Integration 0.7.
-- **Installieren:** Tray-Menü oder `POST /update/install` (HA). Tray und Host sprechen über zwei benannte Ereignisse (`Global\Poltergeist.UpdateCheck`, `...UpdateInstall`), die normale Benutzer nur setzen dürfen, ohne Windows-Abfrage; mehr als "prüfe" oder "installiere das schon geprüfte Update" kann damit niemand auslösen. Antworten stehen in `public\update.json` im Datenordner (der einzige Teil, den Benutzer lesen dürfen).
+- **Installieren:** Tray-Menü oder `POST /update/install` (HA). Tray und Host sprechen über zwei benannte Ereignisse (`Global\Poltergeist.UpdateCheck`, `...UpdateInstall`), die normale Benutzer nur setzen dürfen, ohne Windows-Abfrage; mehr als "prüfe" oder "installiere das schon geprüfte Update" kann damit niemand auslösen. Antworten stehen in `public\update.json` im Datenordner (Ordner `public`, der einzige Teil, den Benutzer lesen dürfen).
 - **Echtheit:** Allein die **Signatur** beweist sie (die Prüfung der Download-Adresse ist nur eine zusätzliche Hürde: WinHTTP folgt Umleitungen). Jedes Release enthält `SHA256SUMS` und `SHA256SUMS.sig` (ECDSA P-256 über SHA-256 von `SHA256SUMS`). Zwei öffentliche Schlüssel (Alltags- und Ersatzschlüssel, jeder gilt allein) stecken in der exe; ohne gültige Signatur, bei falscher Prüfsumme oder nicht höherer Version wird nichts installiert, nur ins Log geschrieben und im Tray gemeldet. Die Prüfung läuft nach dem Download und vor dem Entpacken bzw. Ersetzen; Downloads liegen in `ProgramData\Poltergeist\updates` (nur SYSTEM und Administratoren), exe höchstens 5 MB, Add-on-Zip höchstens 200 MB.
 - **Was:** `Poltergeist.exe` (Datei `Poltergeist-Setup.exe` des Releases) und jedes **installierte** Add-on, für das das Release `<name>.zip` enthält. Nicht installierte Add-ons kommen nie dazu. Einstellungen, Token, Geheimnis, PIN und Webhook bleiben unberührt.
 - **Austausch** (SYSTEM, ohne Fenster): erst alles laden und prüfen, die neue exe muss einen **Selbsttest** (`--selftest`) bestehen, dann Add-ons (je Ordner atomar), dann die exe (die laufende wird zu `Poltergeist.exe.alt`, die neue nimmt ihren Platz), Host über die Aufgabe neu starten. Das Tray startet sich bei geänderter exe selbst neu. **Zurückrollen:** meldet sich der neue Host nicht binnen 60 s, kommen alte exe und alte Add-ons zurück (Meldung im Log und im Tray). Nach Erfolg werden `.alt` und Downloads gelöscht. Während der Installation lehnt der Host Aktionen mit `409 {"error":"updating"}` ab und startet kein `status_command` (`/status` zeigt den letzten Wert).
@@ -144,6 +144,8 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
   Optional: `"setup_en": "Set PIN…"` und `"setup_again_en": "Change PIN…"` für die englische Oberfläche (fehlen sie, gilt der deutsche Text). `"setup_again": "PIN ändern…"` ist die Beschriftung des Menüpunkts, sobald das Add-on eingerichtet ist. `"setup_file": "pin_file"`
   nennt die Einstellung, deren Standardpfad auf Existenz geprüft wird: Gibt es die Datei, gilt das Add-on als eingerichtet. Ohne
   `setup_again` bleibt es bei `setup`. Beispiel `unlock`: erst "Entsperren: PIN hinterlegen…", danach "Entsperren: PIN ändern…".
+  Ist das Add-on laut `setup_file` schon eingerichtet, öffnet der Menüpunkt zuerst ohne Windows-Abfrage ein kleines Fenster mit dem Text
+  aus `"setup_done"` (`"setup_done_en"`, sonst "Bereits eingerichtet.") und einem Knopf mit der Beschriftung `setup_again`; erst er startet `setup`.
 - `settings` (optional) legt fest, was das Einstellungsfenster zeigt: `key` (muss in `defaults` stehen), `label` (optional `label_en` für die englische Oberfläche; fehlt es, gilt `label`), `type` (nur `"file"`: Feld mit
   "Durchsuchen…") sowie `min` und `max` für Zahlen. Der Typ (Zahl, Text, ja/nein) folgt dem Wert in `defaults`; Listen und Objekte werden nicht gezeigt.
   Das Kästchen "ein/aus" hat jedes Add-on, auch ohne `defaults`.
@@ -165,6 +167,14 @@ Der Build braucht Visual Studio 2022 mit C++ und landet in `%USERPROFILE%\polter
 `tests/unsichtbar.py` startet die Tests auf einem eigenen, unsichtbaren Windows-Desktop: Fenster, Meldungen und Fokus stören niemanden, der
 am PC arbeitet. Am Ende steht, wie viele Fenster trotzdem auf dem sichtbaren Desktop erschienen sind (soll 0 sein). Für `unlock`:
 `py ..\core\tests\unsichtbar.py -m unittest tests.test_pin_dialog` im Ordner `unlock`. Immer nur ein Lauf gleichzeitig.
+**Ohne Adminrechte ansehen, mit Adminrechten ändern** (`native/changes.cpp`): Der Host schreibt `public\settings.json` (HA-Adresse, `update_check`, je
+Add-on `enabled`, `todo` = noch einzurichten, und die Felder aus `settings`; nie Token, Geheimnis oder andere Schlüssel), sobald sich im Datenordner
+etwas ändert. Das Einstellungsfenster liest nur das. Werte in `settings` sind damit für alle Benutzer des PCs lesbar: keine Geheimnisse dort ablegen.
+"Speichern" startet `--apply` mit den Änderungen in der Befehlszeile; der erhöhte Prozess nimmt nur bekannte Schlüssel mit passendem Typ in den
+Grenzen des Manifests an, sonst gar nichts. "Add-on hinzufügen…" wählt ohne Adminrechte aus; `--add-files` kopiert eine Datei nur mit unveränderter
+SHA-256-Prüfsumme. Der Host selbst nimmt keine Änderungen von normalen Benutzern an. Fehlt die Ansicht (Host nie gelaufen, Config kaputt), öffnet sich
+das Fenster wie früher mit Windows-Abfrage.
+
 API lokal prüfen (Admin-PowerShell): `scripts\test-api.ps1`.
 
 ## Home Assistant

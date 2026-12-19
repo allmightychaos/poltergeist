@@ -1,5 +1,5 @@
-// Tray-Symbol (läuft als normaler Benutzer). Alles, was Adminrechte braucht, macht ein kurzlebiger zweiter Aufruf
-// dieser exe nach der Windows-Abfrage. Auch der Dateidialog läuft dort, damit das Tray klein bleibt.
+// Tray-Symbol (läuft als normaler Benutzer). Fenster und Dateidialog laufen in einem kurzen zweiten Aufruf dieser exe
+// (damit das Tray klein bleibt), ohne Adminrechte; die Windows-Abfrage kommt erst, wenn etwas geändert wird.
 #include "app.h"
 #include "ui.h"
 #include "ui/flyout.h"
@@ -26,6 +26,22 @@ static void elevated(HWND w, const wchar_t* file, const std::wstring& args) {
     ShellExecuteW(w, L"runas", file, args.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
+// Fenster bzw. Dateidialog ohne Adminrechte
+static void open_self(HWND w, std::wstring args) {
+    if (data_dir_custom()) args += L" --data \"" + data_dir() + L"\"";
+    ShellExecuteW(w, L"open", exe_path().c_str(), args.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+// Laut Host schon eingerichtet? Nur dann erst das kleine Fenster ohne Adminrechte, sonst gleich das Einrichten.
+static bool configured(const Addon& a) {
+    std::string text;
+    Json j;
+    if (a.manifest.str("setup_again").empty() || a.manifest.str("setup_file").empty()
+        || !read_file(data_dir() + L"\\public\\settings.json", text) || !Json::parse(text, j)) return false;
+    const Json *p = j.find("plugins"), *s = p ? p->find(a.name) : nullptr, *todo = s ? s->find("todo") : nullptr;
+    return todo && todo->type == Json::Bool && !todo->b;
+}
+
 static void notify(const wchar_t* title, const std::wstring& text, DWORD kind) {
     NOTIFYICONDATAW n = g_icon;
     n.uFlags = NIF_INFO;
@@ -36,13 +52,15 @@ static void notify(const wchar_t* title, const std::wstring& text, DWORD kind) {
     log(narrow(std::wstring(title) + L": " + text));   // nur in der Entwicklung, sonst hat das Tray kein Log
 }
 
-// Einrichten mit Adminrechten starten und das Ergebnis melden, ohne das Tray solange zu blockieren
+// Einrichten mit Adminrechten (bzw. erst das Fenster "ist eingerichtet") starten und das Ergebnis melden, ohne das Tray solange zu blockieren
 static void start_setup(HWND w, const Addon& a) {
-    std::wstring self = exe_path(), args = L"--setup " + widen(a.name);
+    bool info = configured(a);
+    std::wstring self = exe_path(), args = (info ? L"--setup-info " : L"--setup ") + widen(a.name);
+    if (info && data_dir_custom()) args += L" --data \"" + data_dir() + L"\"";
     SHELLEXECUTEINFOW x = { sizeof x };
     x.fMask = SEE_MASK_NOCLOSEPROCESS;
     x.hwnd = w;
-    x.lpVerb = L"runas";
+    x.lpVerb = info ? L"open" : L"runas";
     x.lpFile = self.c_str();
     x.lpParameters = args.c_str();
     x.nShow = SW_SHOWNORMAL;
@@ -317,12 +335,12 @@ static void show_menu(HWND w) {
     UINT id = ui::flyout(w, m, dark_mode(), away, got >= 2 ? &at : nullptr, got == 6 ? &work : nullptr);
     if (away && !g_click_used && on_icon(w)) g_swallow_until = GetTickCount64() + 1000;
     switch (id) {
-    case ID_ADD: elevated(w, exe_path().c_str(), L"--add"); break;
+    case ID_ADD: open_self(w, L"--add"); break;
     case ID_FOLDER: ShellExecuteW(w, L"explore", addons_dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
     case ID_CODE: start_copy_code(w); break;
     case ID_TOKEN: elevated(w, exe_path().c_str(), L"--copy token"); break;
     case ID_SECRET: elevated(w, exe_path().c_str(), L"--copy secret"); break;
-    case ID_SETTINGS: elevated(w, exe_path().c_str(), data_dir_custom() ? L"--settings --data \"" + data_dir() + L"\"" : L"--settings"); break;
+    case ID_SETTINGS: open_self(w, L"--settings"); break;
     case ID_EXIT:
         if (MessageBoxW(w, T(APP_NAME L" beenden?\n\nHome Assistant erreicht diesen PC dann nicht mehr, bis du den PC neu startest oder " APP_NAME L" im Startmenü öffnest.",
                              L"Quit " APP_NAME L"?\n\nHome Assistant will no longer be able to reach this PC until you restart the PC or open " APP_NAME L" from the Start menu."),
@@ -522,10 +540,13 @@ int run_tray(bool dev, bool open) {
     }
 }
 
-// ---------------------------------------------------------------- mit Adminrechten (eigener, kurzer Prozess)
+// ---------------------------------------------------------------- eigener, kurzer Prozess
+// Ohne Adminrechte auswählen; erhöht wird nur zum Kopieren genau dieser Dateien (Prüfsumme, changes.cpp)
 int add_addons_dialog() {
     std::vector<wchar_t> buf(32768);
+    HWND owner = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);   // damit die Windows-Abfrage im Vordergrund erscheint
     OPENFILENAMEW o = { sizeof o };
+    o.hwndOwner = owner;
     o.lpstrFilter = L"Add-ons (*.zip)\0*.zip\0";
     o.lpstrFile = buf.data();
     o.nMaxFile = (DWORD)buf.size();
@@ -537,14 +558,19 @@ int add_addons_dialog() {
     std::vector<std::wstring> files;
     for (const wchar_t* p = buf.data() + first.size() + 1; *p; p += wcslen(p) + 1) files.push_back(first + L"\\" + p);
     if (files.empty()) files.push_back(first);
+    std::wstring args = L"--add-files";
     for (auto& f : files) {
-        std::wstring dst = addons_dir() + L"\\" + f.substr(f.find_last_of(L'\\') + 1);
-        if (!CopyFileW(f.c_str(), dst.c_str(), FALSE)) {
-            MessageBoxW(nullptr, (std::wstring(T(L"Konnte nicht kopiert werden:\n", L"Couldn\u2019t copy:\n")) + f).c_str(), APP_NAME, MB_ICONERROR);
+        HANDLE h = CreateFileW(f.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        std::string hash = h == INVALID_HANDLE_VALUE ? "" : sha256_file(h);
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        if (hash.empty()) {
+            MessageBoxW(owner, (std::wstring(T(L"Konnte nicht gelesen werden:\n", L"Couldn\u2019t read:\n")) + f).c_str(), APP_NAME, MB_ICONERROR);
             return 1;
         }
+        args += L" " + widen(hash) + L" \"" + f + L"\"";
     }
-    return 0;   // das Auspacken übernimmt der Host
+    SetForegroundWindow(owner);
+    return run_elevated(nullptr, args) > 0 ? 1 : 0;   // abgelehnt ist kein Fehler
 }
 
 static std::string base64url(const std::string& in) {   // ohne Auffüllzeichen

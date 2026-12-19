@@ -1,4 +1,5 @@
-// Einstellungsfenster (Adminrechte, vom Tray gestartet): HA-Adresse, Suche nach Updates, je Add-on ein/aus und die Felder aus "settings" im Manifest.
+// Einstellungsfenster (vom Tray gestartet): HA-Adresse, Suche nach Updates, je Add-on ein/aus und die Felder aus "settings" im Manifest.
+// Ohne Adminrechte zeigt es public\settings.json; erst "Speichern" startet "--apply" mit Adminrechten (changes.cpp).
 // Gespeichert wird in config.json, und zwar nur, was hier geändert wurde: Der Host und das Einrichten schreiben auch in die Datei.
 // Aussehen: Windows-11-Stil aus ui/ (Karten, Schalter, hell/dunkel). Bedienung bleibt bei echten Steuerelementen (EDIT, BUTTON, COMBOBOX),
 // die nur selbst gezeichnet werden; dieses Fenster legt sie an und ordnet sie an, Farben und Maße stehen in ui/theme.h.
@@ -10,6 +11,7 @@
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <windowsx.h>
 
 enum { ID_IP = 100, ID_OPEN = 101, ID_UPD_ON = 102, ID_UPD_EVERY = 103, ID_UPD_LAST = 104, ID_ADDON = 1000 };   // Add-on i: 1000 + 100 * i = Schalter, +1+j = Feld j, +51+j = "Durchsuchen…"
@@ -29,6 +31,10 @@ struct Field {
 static std::vector<Field> g_fields;
 static HWND g_main, g_page;
 static std::wstring g_cfg_path;
+static bool g_public;      // ohne Adminrechte: Werte aus public\settings.json, Ändern startet einen erhöhten Prozess
+static bool g_busy;        // der erhöhte Prozess läuft: Fenster nicht schließen
+static std::string g_info; // Add-on im Fenster "ist eingerichtet", sonst leer (Einstellungen)
+static int g_exit;         // Exit-Code des Fensters "ist eingerichtet": 1 = abgebrochen, sonst wie --setup
 static HWND g_upd_on, g_upd_every;   // Updates: Schalter und Häufigkeit, zusammen der Config-Wert "update_check"
 static std::string g_upd_first;      // Wert beim Öffnen
 
@@ -80,28 +86,6 @@ static void broken(HWND w) {   // die Datei wird nie überschrieben
                     APP_NAME, MB_YESNO | MB_ICONERROR) == IDYES) open_config();
 }
 
-// Zahl prüfen und als JSON-Text liefern. Ganze Zahlen, außer der Standardwert ist eine Dezimalzahl.
-static bool parse_num(const Field& f, const std::wstring& in, std::string& out) {
-    std::string s = narrow(in);
-    while (!s.empty() && isspace((unsigned char)s.back())) s.pop_back();
-    while (!s.empty() && isspace((unsigned char)s.front())) s.erase(0, 1);
-    if (f.decimal) for (char& c : s) if (c == ',') c = '.';
-    size_t i = !s.empty() && s[0] == '-', d = i;
-    while (i < s.size() && isdigit((unsigned char)s[i])) i++;
-    if (i == d || s.size() > 15) return false;
-    bool dot = f.decimal && i < s.size() && s[i] == '.';
-    if (dot) {
-        size_t e = ++i;
-        while (i < s.size() && isdigit((unsigned char)s[i])) i++;
-        if (i == e) return false;
-    }
-    double v = strtod(s.c_str(), nullptr);
-    if (i != s.size() || (f.has_min && v < f.lo) || (f.has_max && v > f.hi)) return false;
-    char b[32];
-    if (dot) sprintf_s(b, "%.15g", v); else sprintf_s(b, "%lld", (long long)v);
-    out = b;
-    return true;
-}
 static std::wstring num_text(double v) {
     wchar_t b[32];
     swprintf_s(b, L"%g", v);
@@ -125,7 +109,8 @@ static std::wstring last_checked() {
     std::wstring never = T(L"Noch nie gesucht", L"Never checked");
     std::string text;
     Json j;
-    if (!read_file(data_dir() + L"\\update-check.json", text) || !Json::parse(text, j)) return never;
+    if ((!read_file(data_dir() + L"\\update-check.json", text)   // ohne Adminrechte: dieselben Werte aus public\update.json
+         && !read_file(data_dir() + L"\\public\\update.json", text)) || !Json::parse(text, j)) return never;
     long long at = j.num("checked", 0);
     if (at <= 0) return never;
     ULARGE_INTEGER u;
@@ -162,6 +147,9 @@ static int text_h(ui::Font f, const std::wstring& s, int width) {
     return cv.text_height(f, s.c_str(), width);
 }
 
+// Knöpfe, die eine Windows-Abfrage auslösen, tragen das Schild
+static bool shielded(int id) { return (g_public && (id == IDOK || id == ID_OPEN)) || (!g_info.empty() && id == IDOK); }
+
 // Schalter und Knöpfe sind echte Schaltflächen und werden hier gezeichnet (Windows meldet "zeichne dich", Zustand kommt von Windows)
 static LRESULT draw_button(const NMCUSTOMDRAW& d) {
     if (d.dwDrawStage != CDDS_PREERASE && d.dwDrawStage != CDDS_PREPAINT) return CDRF_DODEFAULT;
@@ -186,7 +174,16 @@ static LRESULT draw_button(const NMCUSTOMDRAW& d) {
         b.state = state;
         b.text = text_of(h);
         b.primary = GetDlgCtrlID(h) == IDOK;
+        int size = S(ui::sz::ICON);
+        if (shielded(GetDlgCtrlID(h))) b.lead = size + S(ui::sz::BUTTON_GAP);
         b.paint(cv, g_t);
+        cv.copy_to(d.hdc);
+        if (b.lead) {   // Schild und Text stehen zusammen in der Mitte
+            int x = (rc.right - b.lead - cv.text_width(ui::TEXT, b.text.c_str())) / 2;
+            HICON shield = (HICON)LoadImageW(nullptr, IDI_SHIELD, IMAGE_ICON, size, size, LR_SHARED);
+            DrawIconEx(d.hdc, x, (rc.bottom - size) / 2, shield, size, size, 0, nullptr, DI_NORMAL);
+        }
+        return CDRF_SKIPDEFAULT;
     }
     cv.copy_to(d.hdc);
     return CDRF_SKIPDEFAULT;
@@ -308,8 +305,6 @@ static void paint_bar(HDC dc) {
 }
 
 // ---------------------------------------------------------------- Inhalt
-static bool exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
-
 static HWND make(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id, ui::Font font) {
     HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, parent, (HMENU)(INT_PTR)id, nullptr, nullptr);
     SendMessageW(c, WM_SETFONT, (WPARAM)g_f[font], TRUE);
@@ -425,8 +420,7 @@ static int build(const std::vector<Addon>& addons, const Json& cfg) {
         if (!plug) continue;
         int base = ID_ADDON + 100 * (int)i;
         std::wstring title = mtext(a.manifest, "title", a.name);
-        std::string sf = a.manifest.str("setup_file");   // eingerichtet? Dann gibt es diese Datei (Pfad aus der Config, sonst Standard)
-        bool todo = !a.manifest.str("setup").empty() && !sf.empty() && !exists(widen(plug->str(sf, def->str(sf))));
+        bool todo = g_public ? plug->flag("todo", false) : needs_setup(a, plug);
         if (todo) title += T(L" (erst über das Tray einrichten)", L" (set up from the tray icon first)");
         bool on = plug->flag("enabled", false);
         card_begin();
@@ -587,8 +581,17 @@ static void bad_input(HWND w, const std::wstring& msg, HWND ctl) {
     reveal(ctl);
 }
 
-// Der Ablauf, damit nichts verloren geht: prüfen (nur was geändert wurde), Firewall (ohne Sperre, netsh dauert), dann unter der Sperre
-// config.json frisch lesen, nur die geänderten Werte eintragen, schreiben. Scheitert das, kommt die Firewall-Regel auf die alte Adresse zurück.
+static void report(HWND w, Apply r) {
+    if (r == APPLY_BROKEN) return broken(w);
+    const wchar_t* t = r == APPLY_FIREWALL ? T(L"Die Firewall-Regel konnte nicht auf die neue Adresse geändert werden. Es wurde nichts gespeichert.", L"The firewall rule couldn\u2019t be changed to the new address. Nothing was saved.")
+                     : r == APPLY_BUSY ? T(L"Die Einstellungsdatei wird gerade von einem anderen Programm geändert. Es wurde nichts gespeichert. Bitte noch einmal versuchen.",
+                                           L"Another program is changing the settings file right now. Nothing was saved. Please try again.")
+                     : r == APPLY_INVALID ? T(L"Ungültige Werte. Es wurde nichts gespeichert. Bitte das Fenster neu öffnen.", L"Invalid values. Nothing was saved. Please reopen the window.")
+                     : T(L"Die Einstellungen konnten nicht gespeichert werden.", L"The settings couldn\u2019t be saved.");
+    MessageBoxW(w, t, APP_NAME, MB_ICONERROR | MB_SETFOREGROUND);
+}
+
+// Erst alles prüfen (nur was geändert wurde), dann die Änderungen anwenden: mit Adminrechten direkt, sonst in einem erhöhten Prozess
 static void save(HWND w) {
     std::vector<std::string> nums(g_fields.size());
     std::vector<bool> changed(g_fields.size());
@@ -599,52 +602,61 @@ static void save(HWND w) {
         if (v == f.first) continue;   // ein alter, von Hand gesetzter Wert außerhalb der Grenzen soll das Speichern nicht blockieren
         changed[i] = any = true;
         if (f.addon.empty() && !valid_ip(v)) return bad_input(w, ip_error(), f.ctl);
-        if (f.kind == Json::Num && !parse_num(f, v, nums[i])) return bad_input(w, T(L"„", L"\u201c") + f.label + T(L"“: Bitte ", L"\u201d: Please enter ") + num_hint(f) + T(L" eingeben.", L"."), f.ctl);
+        if (f.kind == Json::Num && !parse_number(v, f.decimal, f.has_min ? &f.lo : nullptr, f.has_max ? &f.hi : nullptr, nums[i]))
+            return bad_input(w, T(L"„", L"\u201c") + f.label + T(L"“: Bitte ", L"\u201d: Please enter ") + num_hint(f) + T(L" eingeben.", L"."), f.ctl);
     }
     std::string mode = upd_mode();
     bool mode_changed = mode != g_upd_first;
     any = any || mode_changed;
-    auto addons = scan_addons();
-    Json c;   // frisch lesen: Host und Einrichten haben seit dem Öffnen evtl. selbst geschrieben
-    if (!read_config(addons, c)) return broken(w);
+    Json c;
+    if (!g_public && !read_config(scan_addons(), c)) return broken(w);
     if (!any) { DestroyWindow(w); return; }
-    std::string old_ip = c.str("ha_ip");
-    std::wstring port = std::to_wstring(c.num("port", 8766));
-    bool fw = false;
+    Json ch = Json::object();
     for (size_t i = 0; i < g_fields.size(); i++) {
-        if (!changed[i] || !g_fields[i].addon.empty() || data_dir_custom()) continue;
-        if (!set_firewall(port, value(g_fields[i]))) {   // nur bei Erfolg die neue Adresse speichern
-            MessageBoxW(w, T(L"Die Firewall-Regel konnte nicht auf die neue Adresse geändert werden. Es wurde nichts gespeichert.", L"The firewall rule couldn\u2019t be changed to the new address. Nothing was saved."), APP_NAME, MB_ICONERROR);
-            return;
-        }
-        fw = true;
+        const Field& f = g_fields[i];
+        if (!changed[i]) continue;
+        std::wstring v = value(f);
+        if (f.addon.empty()) { ch["ha_ip"] = narrow(v); continue; }
+        Json& s = ch["plugins"][f.addon];
+        if (f.kind == Json::Bool) s[f.key] = Json(v == L"1");
+        else if (f.kind == Json::Num) { Json n; n.type = Json::Num; n.s = nums[i]; s[f.key] = n; }
+        else s[f.key] = Json(narrow(v));
     }
-    int err = 0;   // 1 = Sperre nicht bekommen, 2 = Datei kaputt, 3 = Schreiben fehlgeschlagen
-    if (HANDLE lk = lock_config()) {
-        if (!read_config(addons, c, true)) err = 2;
-        else {
-            for (size_t i = 0; i < g_fields.size(); i++) {
-                const Field& f = g_fields[i];
-                std::wstring v = value(f);
-                if (!changed[i]) continue;
-                if (f.addon.empty()) { c["ha_ip"] = narrow(v); continue; }
-                if (!c["plugins"].find(f.addon)) continue;
-                Json& s = c["plugins"][f.addon];
-                if (f.kind == Json::Bool) s[f.key] = Json(v == L"1");
-                else if (f.kind == Json::Num) { Json n; n.type = Json::Num; n.s = nums[i]; s[f.key] = n; }
-                else s[f.key] = Json(narrow(v));
-            }
-            if (mode_changed) c["update_check"] = mode;
-            if (!write_file(g_cfg_path, c.dump(2))) err = 3;
-        }
-        unlock_config(lk);
-    } else err = 1;
-    if (!err) { DestroyWindow(w); return; }
-    if (fw && valid_ip(widen(old_ip))) set_firewall(port, widen(old_ip));   // die Datei hat die neue Adresse nicht, die Regel auch nicht
-    if (err == 2) return broken(w);
-    MessageBoxW(w, err == 1 ? T(L"Die Einstellungsdatei wird gerade von einem anderen Programm geändert. Es wurde nichts gespeichert. Bitte noch einmal versuchen.",
-                                      L"Another program is changing the settings file right now. Nothing was saved. Please try again.")
-                            : T(L"Die Einstellungen konnten nicht gespeichert werden.", L"The settings couldn\u2019t be saved."), APP_NAME, MB_ICONERROR);
+    if (mode_changed) ch["update_check"] = mode;
+    if (g_public) {   // die Änderungen reisen hexadezimal in der Befehlszeile (keine Anführungszeichen, keine Zwischendatei)
+        std::wstring hex;
+        wchar_t t[3];
+        for (unsigned char b : ch.dump()) { swprintf_s(t, L"%02x", b); hex += t; }
+        g_busy = true;
+        int rc = run_elevated(w, L"--apply " + hex);
+        g_busy = false;
+        if (!rc) DestroyWindow(w);   // sonst: abgelehnt oder Meldung schon gezeigt, die Eingaben bleiben stehen
+        return;
+    }
+    Apply r = apply_changes(ch);
+    if (r == APPLY_OK) DestroyWindow(w);
+    else report(w, r);
+}
+
+int run_apply(const std::wstring& hex) {
+    g_cfg_path = data_dir() + L"\\config.json";
+    std::string text;
+    auto digit = [](wchar_t c) { return c >= L'0' && c <= L'9' ? c - L'0' : c >= L'a' && c <= L'f' ? c - L'a' + 10 : -1; };
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+        int hi = digit(hex[i]), lo = digit(hex[i + 1]);
+        if (hi < 0 || lo < 0) break;
+        text += (char)(hi * 16 + lo);
+    }
+    Json ch;
+    if (text.size() * 2 != hex.size() || !Json::parse(text, ch)) ch = Json();   // unvollständig oder kein JSON: nichts übernehmen
+    Apply r = apply_changes(ch);
+    if (r != APPLY_OK && !quiet()) report(nullptr, r);
+    return r != APPLY_OK;
+}
+
+void run_open_config() {
+    g_cfg_path = data_dir() + L"\\config.json";
+    open_config();
 }
 
 static void browse(int id) {
@@ -667,8 +679,16 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
     case WM_COMMAND: {
         int id = LOWORD(wp);
-        if (id == IDOK) save(w);
+        if (g_busy) return 0;
+        if (id == IDOK && !g_info.empty()) {   // "… ändern": das Einrichten mit Adminrechten, danach ist dieses Fenster fertig
+            g_busy = true;
+            int rc = run_elevated(w, L"--setup " + widen(g_info));
+            g_busy = false;
+            if (rc >= 0) { g_exit = rc; DestroyWindow(w); }
+        }
+        else if (id == IDOK) save(w);
         else if (id == IDCANCEL) DestroyWindow(w);
+        else if (id == ID_OPEN && g_public) { g_busy = true; run_elevated(w, L"--open-config"); g_busy = false; }
         else if (id == ID_OPEN) open_config();
         else if (id == ID_UPD_ON && HIWORD(wp) == BN_CLICKED) EnableWindow(g_upd_every, upd_mode() != "off");
         else if (id >= ID_ADDON && (id - ID_ADDON) % 100 >= 50 && HIWORD(wp) == BN_CLICKED) browse(id - 50);
@@ -694,6 +714,9 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_THEMECHANGED:
         apply_theme();
         break;
+    case WM_CLOSE:
+        if (g_busy) return 0;
+        break;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -701,24 +724,50 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w, m, wp, lp);
 }
 
-int run_settings() {
-    HANDLE once = CreateMutexW(nullptr, FALSE, (L"Local\\" APP_NAME L".Settings." + std::to_wstring(data_tag())).c_str());
+// Fenster "ist eingerichtet": Überschrift und eine Karte mit dem Status
+static int build_info(const Addon& a) {
+    namespace sz = ui::sz;
+    const int L = S(sz::MARGIN), R = S(sz::WIN_W - sz::MARGIN);
+    int y = S(sz::TITLE_TOP);
+    label(mtext(a.manifest, "title", a.name), ui::TITLE, R_PAGE, L, y, R - L, S(sz::TITLE_H));
+    y += S(sz::TITLE_H + sz::HEAD_GAP);
+    std::wstring done = mtext(a.manifest, "setup_done", narrow(T(L"Bereits eingerichtet.", L"Already set up.")));
+    int w = R - L - 2 * S(sz::ROW_PAD_X), nh = text_h(ui::TEXT, done, w), h = std::max(S(sz::ROW_MIN), nh + 2 * S(sz::ROW_PAD_Y));
+    g_cards.push_back({ { L, y, R, y + h + 2 * S(sz::BORDER) }, {} });
+    label(done, ui::TEXT, R_CARD, L + S(sz::ROW_PAD_X), y + S(sz::BORDER) + (h - nh) / 2, w, nh);
+    return y + h + 2 * S(sz::BORDER) + S(sz::PAGE_BOTTOM);
+}
+
+int run_settings(const std::string& setup_info) {
+    g_info = setup_info;
+    g_exit = g_info.empty() ? 0 : 1;
+    g_public = g_info.empty() && !IsUserAnAdmin() && (!data_dir_custom() || GetEnvironmentVariableW(L"POLTERGEIST_PUBLIC", nullptr, 0));   // Tests (--data) erzwingen es so
+    Json cfg;
+    if (g_public) {
+        std::string text;
+        if (!read_file(data_dir() + L"\\public\\settings.json", text) || !Json::parse(text, cfg) || cfg.type != Json::Obj)
+            return run_elevated(nullptr, L"--settings") ? 1 : 0;   // keine Ansicht (Host nie gelaufen, Datei kaputt): wie früher mit Adminrechten
+    }
+    const std::wstring cls = g_info.empty() ? APP_NAME L".Settings" : APP_NAME L".SetupInfo";
+    HANDLE once = CreateMutexW(nullptr, FALSE, (L"Local\\" + cls + L"." + std::to_wstring(data_tag())).c_str());
     if (!once) return 1;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {   // schon offen: das vorhandene Fenster nach vorn
-        for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, APP_NAME L".Settings", nullptr));)
+        for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, cls.c_str(), nullptr));)
             if (GetPropW(h, TAG) == (HANDLE)data_tag()) {
                 if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
                 SetForegroundWindow(h);
             }
-        return 0;
+        return g_exit;
     }
     INITCOMMONCONTROLSEX icc = { sizeof icc, ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
     g_dpi = (int)GetDpiForSystem();
     g_cfg_path = data_dir() + L"\\config.json";
     auto addons = scan_addons();
-    Json cfg;
-    if (!read_config(addons, cfg)) { broken(nullptr); return 1; }
+    auto info = std::find_if(addons.begin(), addons.end(), [](const Addon& a) { return a.name == g_info; });
+    if (!g_info.empty() && info == addons.end()) return 2;
+    if (g_info.empty() && !g_public && !read_config(addons, cfg)) { broken(nullptr); return 1; }
+    std::wstring title = !g_info.empty() ? mtext(info->manifest, "title", info->name) : std::wstring(T(APP_NAME L" Einstellungen", APP_NAME L" Settings"));
     for (ui::Font f : { ui::TEXT, ui::BOLD, ui::SMALL, ui::TITLE }) g_f[f] = ui::create_font(f, g_dpi);
     apply_theme();
 
@@ -726,7 +775,7 @@ int run_settings() {
     WNDCLASSW c = {};
     c.lpfnWndProc = proc;
     c.hInstance = inst;
-    c.lpszClassName = APP_NAME L".Settings";
+    c.lpszClassName = cls.c_str();
     c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     c.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     RegisterClassW(&c);
@@ -737,14 +786,14 @@ int run_settings() {
     RegisterClassW(&pc);
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-    g_main = CreateWindowW(c.lpszClassName, T(APP_NAME L" Einstellungen", APP_NAME L" Settings"), style, 0, 0, S(ui::sz::WIN_W), px(400), nullptr, nullptr, inst, nullptr);
+    g_main = CreateWindowW(c.lpszClassName, title.c_str(), style, 0, 0, S(ui::sz::WIN_W), px(400), nullptr, nullptr, inst, nullptr);
     SetPropW(g_main, TAG, (HANDLE)data_tag());
     DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_ROUND;
     DwmSetWindowAttribute(g_main, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner);
     apply_theme();   // jetzt auch die Titelleiste
     g_page = CreateWindowExW(WS_EX_CONTROLPARENT, PAGE_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN, 0, 0, S(ui::sz::WIN_W), px(300),
                              g_main, nullptr, inst, nullptr);
-    int content = build(addons, cfg);
+    int content = g_info.empty() ? build(addons, cfg) : build_info(*info);
 
     // Größe: so hoch wie der Inhalt, höchstens der Arbeitsbereich (dann mit Scrollleiste); die Knopfleiste unten ist immer sichtbar
     namespace sz = ui::sz;
@@ -766,18 +815,21 @@ int run_settings() {
     const int F = S(sz::FOCUS_GAP), by = view + S(sz::BORDER) + S(sz::BAR_PAD) - F, bh = S(sz::CONTROL) + 2 * F;
     ui::Canvas cv(1, 1, g_dpi);
     auto body_w = [&](const wchar_t* t) { return std::max(S(sz::BUTTON_MIN), cv.text_width(ui::TEXT, t) + 2 * S(sz::BUTTON_PAD)); };
-    const wchar_t *t_open = T(L"Datei öffnen", L"Open file"), *t_ok = T(L"Speichern", L"Save"), *t_cancel = T(L"Abbrechen", L"Cancel");
+    const std::wstring ok = g_info.empty() ? std::wstring(T(L"Speichern", L"Save")) : mtext(info->manifest, "setup_again");
+    const wchar_t *t_open = T(L"Datei öffnen", L"Open file"), *t_cancel = T(L"Abbrechen", L"Cancel");
+    const int shield = S(sz::ICON + sz::BUTTON_GAP);
     int right = S(sz::WIN_W - sz::MARGIN);
-    make(g_main, L"BUTTON", t_open, WS_TABSTOP, S(sz::MARGIN) - F, by, body_w(t_open) + 2 * F, bh, ID_OPEN, ui::TEXT);
-    int x_cancel = right - body_w(t_cancel), x_ok = x_cancel - S(sz::BUTTON_GAP) - body_w(t_ok);
-    make(g_main, L"BUTTON", t_ok, WS_TABSTOP | BS_DEFPUSHBUTTON, x_ok - F, by, body_w(t_ok) + 2 * F, bh, IDOK, ui::TEXT);
+    if (g_info.empty()) make(g_main, L"BUTTON", t_open, WS_TABSTOP, S(sz::MARGIN) - F, by, body_w(t_open) + (shielded(ID_OPEN) ? shield : 0) + 2 * F, bh, ID_OPEN, ui::TEXT);
+    int ok_w = body_w(ok.c_str()) + (shielded(IDOK) ? shield : 0);
+    int x_cancel = right - body_w(t_cancel), x_ok = x_cancel - S(sz::BUTTON_GAP) - ok_w;
+    make(g_main, L"BUTTON", ok.c_str(), WS_TABSTOP | BS_DEFPUSHBUTTON, x_ok - F, by, ok_w + 2 * F, bh, IDOK, ui::TEXT);
     make(g_main, L"BUTTON", t_cancel, WS_TABSTOP, x_cancel - F, by, body_w(t_cancel) + 2 * F, bh, IDCANCEL, ui::TEXT);
     SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS, 0, content - 1, (UINT)view, 0 };
     SetScrollInfo(g_page, SB_VERT, &si, TRUE);
 
     ShowWindow(g_main, SW_SHOWNORMAL);
     SetForegroundWindow(g_main);
-    SetFocus(g_fields[0].ctl);
+    SetFocus(g_fields.empty() ? GetDlgItem(g_main, IDOK) : g_fields[0].ctl);
     HWND last = nullptr;
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
@@ -787,5 +839,5 @@ int run_settings() {
         if (f != last) { last = f; if (key) reveal(f); }
     }
     CloseHandle(once);
-    return 0;
+    return g_exit;
 }

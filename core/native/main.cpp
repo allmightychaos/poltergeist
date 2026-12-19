@@ -8,8 +8,12 @@
 //   --update-check, --update-apply ORDNER PID STARTZEIT   Hilfsprozesse des Hosts (Auto-Update, update.cpp)
 //   --selftest              die neue exe prüft sich selbst (Auto-Update, vor dem Austausch), kein Fenster
 //   --stop, --start         Aufgabe samt Host beenden bzw. starten (Adminrechte, aus dem Tray)
-//   --add                   Dateiauswahl, kopiert Add-ons in den Add-on-Ordner (Adminrechte)
-//   --settings [--data ORDNER]  Einstellungsfenster (Adminrechte)
+//   --add                   Dateiauswahl (ohne Adminrechte), startet dann --add-files
+//   --add-files PRÜFSUMME DATEI …   kopiert die gewählten Add-ons in den Add-on-Ordner (Adminrechte)
+//   --settings [--data ORDNER]  Einstellungsfenster (ohne Adminrechte; "Speichern" startet --apply)
+//   --apply HEX             geänderte Einstellungen (JSON, hexadezimal) prüfen und speichern (Adminrechte)
+//   --open-config           config.json im Editor öffnen (Adminrechte)
+//   --setup-info ADD-ON     "ist eingerichtet" mit Knopf zum Ändern (ohne Adminrechte; der Knopf startet --setup)
 //   --setup ADD-ON          Add-on einrichten und einschalten (Adminrechte)
 //   --copy code|token|secret  Verbindungscode (PG1.…) bzw. Wert in die Zwischenablage (Adminrechte)
 #include "app.h"
@@ -37,6 +41,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (a[0] == L"--selftest") return run_selftest();
     if (a[0] == L"--settings") return run_settings();
     if (a[0] == L"--add") return add_addons_dialog();
+    if (a[0] == L"--add-files") return add_files({ a.begin() + 1, a.end() });
+    if (a[0] == L"--apply" && a.size() > 1) return run_apply(a[1]);
+    if (a[0] == L"--open-config") { run_open_config(); return 0; }
+    if (a[0] == L"--setup-info" && a.size() > 1) return run_settings(narrow(a[1]));
     if (a[0] == L"--setup" && a.size() > 1) return setup_addon(narrow(a[1]));
     if (a[0] == L"--copy" && a.size() > 1) return copy_secret(narrow(a[1]));
     return 1;

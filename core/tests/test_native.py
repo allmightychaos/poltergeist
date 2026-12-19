@@ -498,6 +498,33 @@ class Native(unittest.TestCase):
         texts = menu_texts()
         self.assertTrue({"Poltergeist läuft nicht", "Poltergeist starten"} <= set(texts) and "Poltergeist beenden" not in texts, texts)
 
+    def test_host_veroeffentlicht_die_ansicht_ohne_geheimnisse(self):
+        view = self.data / "public" / "settings.json"
+        pin = self.data / "unlock.pin"
+
+        def read():
+            try:
+                return json.loads(view.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                return None
+        self.stop()
+        self.write_addon(self.addons / "sperre", {**MANIFEST, "title": "Sperre", "setup": "Hinterlegen…", "setup_file": "pin_file",
+                                                  "defaults": {"enabled": False, "pin_file": str(pin), "takt": 3, "versteckt": "v"},
+                                                  "settings": [{"key": "takt", "label": "Takt"}]})
+        self.start()
+        self.assertTrue(self.wait_for(lambda: read() and "sperre" in read()["plugins"]), self.log())
+        self.assertEqual(read()["plugins"]["sperre"], {"enabled": False, "todo": True, "takt": 3})
+        for secret in ('"tok"', "geheim", "token", "secret", "pin_file", "versteckt", "eigenes"):
+            self.assertNotIn(secret, view.read_text(encoding="utf-8").replace('"geheim":', ""))
+        pin.write_bytes(b"x")   # eingerichtet
+        self.assertTrue(self.wait_for(lambda: read()["plugins"]["sperre"]["todo"] is False), read())
+        c = self.config()
+        c["ha_ip"], c["plugins"]["sperre"]["takt"] = "192.168.1.9", 4
+        self.config(c)   # von Hand geändert
+        self.assertTrue(self.wait_for(lambda: read() and (read()["ha_ip"], read()["plugins"]["sperre"]["takt"]) == ("192.168.1.9", 4)), read())
+        (self.data / "config.json").write_text("{kaputt", encoding="utf-8")
+        self.assertTrue(self.wait_for(lambda: not view.exists()), read())
+
     def tray_en(self):   # Tray mit englischer Oberfläche (die Tests sonst: deutsch)
         tray = subprocess.Popen([str(EXE), "--tray", "--data", str(self.data)], env={**os.environ, "POLTERGEIST_LANG": "en"})
         self.addCleanup(tray.wait)

@@ -5,6 +5,7 @@ Aufruf (im Ordner core/):  py -m unittest tests.test_settings
 Die Oberfläche ist je nach Windows-Sprache deutsch oder englisch: Die Tests nageln sie auf Deutsch fest (POLTERGEIST_LANG=de, gilt nur mit --data);
 die englischen Tests setzen POLTERGEIST_LANG=en selbst."""
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -889,6 +890,140 @@ class Settings(unittest.TestCase):
             return True
         u.EnumChildWindows(w, each, 0)
         return found
+
+
+# ---------------------------------------------------------------- Ohne Adminrechte ansehen, mit Adminrechten ändern
+def as_arg(changes):   # so reisen die Änderungen zum erhöhten Prozess
+    return (changes if isinstance(changes, bytes) else json.dumps(changes).encode()).hex()
+
+
+@unittest.skipUnless(EXE.exists(), "Poltergeist.exe nicht gebaut")
+class Uebergabe(Settings.__bases__[0]):
+    setUp, write_addon, save_config, read = Settings.setUp, Settings.write_addon, Settings.save_config, Settings.read
+    wait_for, exits, click, save, checked = Settings.wait_for, Settings.exits, Settings.click, Settings.save, Settings.checked
+
+    def run_exe(self, *args):
+        return subprocess.run([str(EXE), *args, "--data", str(self.data)], env={**os.environ, "POLTERGEIST_QUIET": "1"}, timeout=20).returncode
+
+    def publish_by_hand(self, **view):   # wie der Host: nur die nicht geheimen Werte
+        (self.data / "public").mkdir(exist_ok=True)
+        c = self.read()
+        plugins = {n: {**{k: v for k, v in c["plugins"][n].items() if k != "pin_file"}, "todo": n == "bbb"} for n in ADDONS}
+        (self.data / "public" / "settings.json").write_text(json.dumps({"ha_ip": "192.168.1.77", "update_check": "weekly", "plugins": plugins, **view}))
+
+    def window(self, cls="Poltergeist.Settings", args=("--settings",)):
+        si = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)
+        p = subprocess.Popen([str(EXE), *args, "--data", str(self.data)], startupinfo=si,
+                             env={**os.environ, "POLTERGEIST_PUBLIC": "1", "POLTERGEIST_NO_UAC": "1", "POLTERGEIST_QUIET": "1"})
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        for _ in range(100):
+            for w, c in top_windows(p.pid):
+                if c == cls and u.IsWindowVisible(w) and IDCANCEL in children(w) and focus_of(tid_of(w)):
+                    return p, w
+            time.sleep(0.1)
+        self.fail("kein Fenster")
+
+    def test_apply_gueltige_aenderungen(self):
+        ch = {"ha_ip": "192.168.1.20", "update_check": "off",
+              "plugins": {"aaa": {"an": False, "num": 9, "dez": 0.25, "text": "neu", "datei": "D:\\x y.exe"}, "ccc": {"enabled": True}}}
+        self.assertEqual(self.run_exe("--apply", as_arg(ch)), 0)
+        want = json.loads(json.dumps(self.orig))
+        want.update(ha_ip="192.168.1.20", update_check="off")
+        want["plugins"]["aaa"].update(ch["plugins"]["aaa"])
+        want["plugins"]["ccc"]["enabled"] = True
+        self.assertEqual(self.read(), want)
+
+    def test_apply_ungueltiges_wird_ganz_verworfen(self):
+        good = {"ha_ip": "192.168.1.20"}
+        bad = [{}, [], {"token": "x"}, {"secret": "x"}, {"port": 1}, {"ha_ip": "kein.ip"}, {"ha_ip": "192.168.1.1\u0000 x"},
+               {"ha_ip": "192.168.1.1 remoteip=any"}, {"update_check": "hourly"}, {"update_url": "http://x"}, {"plugins": []},
+               {"plugins": {"weg": {"enabled": True}}}, {"plugins": {"..": {"enabled": True}}}, {"plugins": {"aaa": 1}},
+               {"plugins": {"aaa": {"enabled": "true"}}}, {"plugins": {"aaa": {"versteckt": "x"}}}, {"plugins": {"aaa": {"frei": []}}},
+               {"plugins": {"bbb": {"pin_file": "C:\\x"}}}, {"plugins": {"bbb": {"enabled": True}}},   # noch nicht eingerichtet
+               {"plugins": {"aaa": {"num": 10}}}, {"plugins": {"aaa": {"num": 0}}}, {"plugins": {"aaa": {"num": 1.5}}},
+               {"plugins": {"aaa": {"num": "5"}}}, {"plugins": {"aaa": {"dez": 2}}}, {"plugins": {"aaa": {"text": "a\nb"}}},
+               {"plugins": {"aaa": {"text": "x" * 4097}}}, {"plugins": {"aaa": {"an": 1}}}]
+        before = self.cfg.read_bytes()
+        for b in bad:
+            ch = {**good, **b} if isinstance(b, dict) and b and "ha_ip" not in b else b   # ein guter Wert daneben hilft nicht
+            self.assertEqual(self.run_exe("--apply", as_arg(ch)), 1, b)
+            self.assertEqual(self.cfg.read_bytes(), before, b)
+        for arg in ("", "zz", as_arg(good)[:-1], as_arg(good)[:-2], as_arg(good) + "zz", as_arg(b"kein json")):
+            self.assertEqual(self.run_exe(*(["--apply", arg] if arg else ["--apply", "0"])), 1, arg)
+            self.assertEqual(self.cfg.read_bytes(), before, arg)
+
+    def test_add_files_nur_mit_passender_pruefsumme(self):
+        src = self.dir / "Mein Addon.zip"
+        src.write_bytes(os.urandom(200000))
+        digest = hashlib.sha256(src.read_bytes()).hexdigest()
+        dst = self.addons / src.name
+        txt = self.dir / "x.txt"
+        txt.write_bytes(src.read_bytes())
+        for args in ((), (digest,), ("0" * 64, str(src)), ("", str(src)), (digest, str(txt)), (digest, str(self.dir / "fehlt.zip")),
+                     (digest, str(src) + ":strom.zip"), (digest, str(self.dir))):
+            self.assertEqual(self.run_exe("--add-files", *args), 1, args)
+            self.assertEqual([f.name for f in self.addons.iterdir() if f.is_file()], [], args)
+        src.write_bytes(b"nach der Auswahl ausgetauscht")
+        self.assertEqual(self.run_exe("--add-files", digest, str(src)), 1)
+        self.assertFalse(dst.exists())
+        self.assertEqual(self.run_exe("--add-files", hashlib.sha256(src.read_bytes()).hexdigest(), str(src)), 0)
+        self.assertEqual(dst.read_bytes(), src.read_bytes())
+        self.assertEqual([f.name for f in self.addons.iterdir() if f.is_file()], [src.name])
+
+    def test_fenster_ohne_adminrechte_zeigt_die_ansicht_und_speichert_ueber_apply(self):
+        self.publish_by_hand()
+        p, w = self.window()
+        c = children(w)
+        self.assertEqual(text(c[IP]), "192.168.1.77")   # aus der Ansicht, nicht aus config.json
+        self.assertFalse(u.IsWindowEnabled(c[box(1)]))   # "todo" aus der Ansicht
+        set_text(c[box(0, 2)], "über apply")
+        self.click(w, box(2))
+        self.save(w)
+        self.exits(p)
+        want = json.loads(json.dumps(self.orig))   # nur das Geänderte: die (abweichende) Adresse der Ansicht wird nicht geschrieben
+        want["plugins"]["aaa"]["text"] = "über apply"
+        want["plugins"]["ccc"]["enabled"] = True
+        self.assertEqual(self.read(), want)
+        view = (self.data / "public" / "settings.json").read_text(encoding="utf-8")   # nach dem Speichern erneuert
+        self.assertIn("über apply", view)
+        for secret in ("T0ken-XYZ", "S3cret-XYZ", "pin_file", "versteckt", "frei", "eigenes"):
+            self.assertNotIn(secret, view)
+
+    def test_fenster_ohne_adminrechte_abbrechen_und_ohne_aenderung(self):
+        self.publish_by_hand()
+        before = self.cfg.read_bytes()
+        p, w = self.window()
+        self.save(w)
+        self.exits(p)
+        p, w = self.window()
+        set_text(children(w)[box(0, 2)], "verworfen")
+        u.PostMessageW(w, WM_COMMAND, IDCANCEL, 0)
+        self.exits(p)
+        self.assertEqual(self.cfg.read_bytes(), before)
+
+    def test_abgelehnt_oder_ungueltig_fenster_bleibt(self):
+        self.publish_by_hand()
+        self.cfg.write_text("{kaputt", encoding="utf-8")   # der erhöhte Teil scheitert (hier stumm)
+        p, w = self.window()
+        set_text(children(w)[box(0, 2)], "bleibt stehen")
+        self.save(w)
+        time.sleep(1.5)
+        self.assertIsNone(p.poll())
+        self.assertTrue(u.IsWindowEnabled(w))
+        self.assertEqual(text(children(w)[box(0, 2)]), "bleibt stehen")
+        self.assertEqual(self.cfg.read_text(encoding="utf-8"), "{kaputt")
+
+    def test_fenster_ist_eingerichtet(self):
+        self.write_addon("bbb", {**ADDONS["bbb"], "setup_again": "Ändern…", "setup_done": "Ist hinterlegt."})
+        p, w = self.window("Poltergeist.SetupInfo", ("--setup-info", "bbb"))
+        c = children(w)
+        self.assertEqual(text(c[IDOK]), "Ändern…")
+        self.assertIn("Ist hinterlegt.", [text(h) for h in all_children(w)])
+        u.PostMessageW(w, WM_COMMAND, IDCANCEL, 0)
+        self.exits(p, 1)   # 1 = abgebrochen: das Tray meldet nichts
+        self.assertEqual(self.read(), self.orig)
+        self.assertEqual(self.run_exe("--setup-info", "gibtsnicht"), 2)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ void set_data_dir(const std::wstring& dir);
 UINT_PTR data_tag();                               // je Datenordner ein Wert (Einzelstart von Fenster und Tray, auch mit --data)
 bool data_dir_custom();                           // wurde --data angegeben (Entwicklung/Test)?
 bool lang_de();                                   // Sprache der Oberfläche: Windows-Anzeigesprache des Benutzers, Deutsch (jede Region) oder sonst Englisch; mit --data erzwingt POLTERGEIST_LANG=de|en
+inline bool quiet() { return data_dir_custom() && GetEnvironmentVariableW(L"POLTERGEIST_QUIET", nullptr, 0); }   // Tests: Übergabe-Fehler ohne Meldung (und ohne Ton)
 inline const wchar_t* T(const wchar_t* de, const wchar_t* en) { return lang_de() ? de : en; }
 std::wstring mtext(const Json& manifest, const char* key, const std::string& fallback = "");   // Text aus einem Manifest: "<key>_en" auf Englisch (fehlt es, gilt "<key>")
 bool read_file(const std::wstring& path, std::string& out);   // höchstens 1 MB; größere Dateien: false (ERROR_FILE_TOO_LARGE), nie abgeschnitten
@@ -61,6 +62,16 @@ const char* version_marker();
 bool actions_running();                           // host.cpp: läuft gerade eine Aktion?
 bool update_installing();                         // update.cpp: läuft eine Installation (Download bis Austausch)? Dann starten weder Aktionen noch status_command
 
+// changes.cpp: Ändern mit Adminrechten (Übergabe über die Befehlszeile, alles wird neu geprüft)
+enum Apply { APPLY_OK, APPLY_INVALID, APPLY_BROKEN, APPLY_FIREWALL, APPLY_BUSY, APPLY_WRITE };
+Apply apply_changes(const Json& changes);          // {"ha_ip", "update_check", "plugins": {name: {feld: wert}}}
+bool parse_number(const std::wstring& in, bool decimal, const double* lo, const double* hi, std::string& out);
+bool needs_setup(const Addon& a, const Json* plug);   // Add-on mit "setup_file", die noch fehlt
+void publish_view();                               // public\settings.json: die nicht geheimen Werte für Fenster ohne Adminrechte
+int run_elevated(HWND w, const std::wstring& args);   // diese exe mit Adminrechten starten und warten; -1 = abgelehnt
+std::string sha256_file(HANDLE h, HANDLE copy = nullptr);
+int add_files(const std::vector<std::wstring>& hash_and_path);   // --add-files
+
 // host.cpp, tray.cpp, setup.cpp, settings.cpp
 int run_host();
 bool read_config(const std::vector<Addon>& addons, Json& out, bool locked = false);   // config.json lesen, Standardwerte ergänzen (und speichern, wenn die Sperre frei ist; locked: Aufrufer hält sie); false = kaputt
@@ -69,7 +80,9 @@ int run_tray(bool dev, bool open = false);   // open: aus dem Startmenü, starte
 bool host_running();
 std::wstring install_dir();
 int run_setup_window();
-int run_settings();
+int run_settings(const std::string& setup_info = "");   // setup_info: kleines Fenster "ist eingerichtet" für dieses Add-on
+int run_apply(const std::wstring& hex);            // --apply (Adminrechte)
+void run_open_config();                            // --open-config (Adminrechte)
 bool valid_ip(const std::wstring& s);
 bool set_firewall(const std::wstring& port, const std::wstring& ip);   // Regel nur für diese Adresse; bei Fehler bleibt die alte
 int install(std::wstring ha_ip);                  // "-": Adresse aus der Config

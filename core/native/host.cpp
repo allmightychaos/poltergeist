@@ -525,12 +525,17 @@ static void install_zips() {
     log("FEHLER: ein Add-on ließ sich nicht installieren (Datei gesperrt oder Add-on läuft)");
 }
 
+// Wartet auf neue Zip-Dateien und auf Änderungen im Datenordner (config.json, PIN-Datei): dann die Ansicht für die Fenster erneuern
 static void watch_addons() {
-    HANDLE h = FindFirstChangeNotificationW(addons_dir().c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
+    HANDLE h[2] = { FindFirstChangeNotificationW(addons_dir().c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME),
+                    FindFirstChangeNotificationW(data_dir().c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE) };
     install_zips();
-    while (h != INVALID_HANDLE_VALUE && WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0) {
-        FindNextChangeNotification(h);
-        install_zips();
+    publish_view();
+    DWORD n = h[1] == INVALID_HANDLE_VALUE ? 1 : 2, r;
+    while (h[0] != INVALID_HANDLE_VALUE && (r = WaitForMultipleObjects(n, h, FALSE, INFINITE) - WAIT_OBJECT_0) < n) {
+        FindNextChangeNotification(h[r]);
+        if (!r) install_zips();
+        publish_view();
     }
 }
 
@@ -582,6 +587,7 @@ int run_host() {
     std::thread(watch_addons).detach();
     notify_start();
     update_start();
+    publish_view();   // erst jetzt gibt es sicher den Ordner public
     serve(q);
     return 0;
 }
