@@ -4,6 +4,13 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.7.4 – 2026-12-19
+
+- Das Rechtsklickmenü am Tray-Symbol ist neu gezeichnet (Windows-11-Stil, hell und dunkel nach der Windows-Einstellung, hoher Kontrast mit den Systemfarben, Skalierung je Bildschirm), mit Statuspunkt und Version im Kopf. Einträge und Befehle sind dieselben; Tastatur und Vorlesefunktion bleiben erhalten.
+- Fette Schrift der neuen Oberfläche ist jetzt "Segoe UI Semibold". Vorher fettete Windows die normale Schrift künstlich, die Kopfzeile des Menüs wirkte verschwommen.
+- Die Update-Tests leiten ihre Versionsnummern aus `version.h` ab.
+- Version 0.7.4.
+
 ## 0.7.3 – 2026-12-19
 
 - Grundlage der neuen Oberfläche im Windows-11-Stil: Plan mit Messungen (`docs/DESIGN.md`), Entwürfe (`docs/design/`), eigene Bausteine mit eigenem Zeichner nur über GDI (`core/native/ui/`), Bildprüfung `core/tests/bausteine.cpp`. Der Update-Schalter im Einstellungsfenster benutzt sie.
