@@ -4,6 +4,11 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.7.8 – 2026-12-19
+
+- Menü: Zeilen in der Größe der Windows-11-Menüs (Hervorhebung 40 px, Abstand 4 px); das Menü ist dadurch höher.
+- Version 0.7.8.
+
 ## 0.7.7 – 2026-12-19
 
 - Menü: Die Hervorhebung einer Zeile ist höher (30 statt 28 px), der Abstand dazwischen kleiner; das Menü bleibt gleich groß.
