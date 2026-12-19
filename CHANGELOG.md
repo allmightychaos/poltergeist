@@ -4,6 +4,10 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.7.2 – 2026-12-19
+
+- Die automatische Suche nach Updates lässt sich im Einstellungsfenster einstellen (Abschnitt "Updates"): Schalter an/aus, "Täglich" oder "Wöchentlich", dazu der Zeitpunkt der letzten Suche. Config-Schlüssel `update_check`: `daily` (Standard), `weekly`, `off`. Suchen von Hand und Installieren auf Klick gehen immer.
+
 ## 0.7.1 – 2026-12-19
 
 - Home Assistant erfährt jetzt sofort, wenn der PC heruntergefahren oder neu gestartet wird: Der Host hört auf das Ereignis 1074 im Systemprotokoll. Die bisherige Meldung (`WM_ENDSESSION`) kam nie an. Ein abgebrochenes Herunterfahren korrigiert die nächste Abfrage. Dafür lädt der Host zusätzlich `wevtapi.dll` (gemessen rund 0,1 MB private Bytes).
