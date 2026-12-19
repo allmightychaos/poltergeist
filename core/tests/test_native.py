@@ -822,6 +822,16 @@ class Native(unittest.TestCase):
         self.assertEqual(r.names()[-1], "shutdown")   # danach kommt nichts mehr
         self.assertNotIn(self.WEBHOOK, self.log())
 
+    def test_herunterfahren_aus_dem_systemprotokoll_meldet_shutdown(self):
+        r = self.receiver()
+        self.subscribe(r.port)
+        self.assertIn("Meldungen: Herunterfahren aus dem Systemprotokoll", self.log())   # das Abo auf Ereignis 1074 steht
+        self.power(1074)
+        self.assertEqual(r.names(), ["shutdown"])
+        self.post_message(WM_WTSSESSION_CHANGE, WTS_SESSION_LOGOFF)   # die Abmeldung beim Herunterfahren meldet nichts mehr
+        time.sleep(2.5)
+        self.assertEqual(r.names(), ["shutdown"])
+
     def test_nach_suspend_werden_sitzungsereignisse_verworfen_bis_aufgewacht(self):
         r = self.receiver()
         self.subscribe(r.port)

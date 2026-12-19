@@ -656,7 +656,7 @@ int run_selftest() {
     if (!Json::parse("{\"a\":[1,2]}", j) || j.type != Json::Obj || !j.find("a")) return 12;
     if (widen(narrow(L"äx")) != L"äx") return 13;
     static const wchar_t* const dlls[] = { L"httpapi.dll", L"bcrypt.dll", L"winhttp.dll", L"wtsapi32.dll", L"userenv.dll", L"iphlpapi.dll", L"version.dll",
-                                           L"powrprof.dll", L"comdlg32.dll", L"comctl32.dll" };
+                                           L"powrprof.dll", L"comdlg32.dll", L"comctl32.dll", L"wevtapi.dll" };
     for (auto d : dlls) if (!LoadLibraryExW(d, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) return 20;
     return 0;
 }

@@ -6,6 +6,7 @@
 #include <ws2tcpip.h>
 #include <wtsapi32.h>
 #include <powrprof.h>
+#include <winevt.h>
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -218,6 +219,20 @@ static void worker() {
 // PBT_APMSUSPEND, PBT_APMRESUMEAUTOMATIC/-SUSPEND). Der Host ist kein Dienst, und der Rückruf hängt an keiner Nachrichtenschleife, die
 // beim Einschlafen noch drankommen müsste. PBT_APMSUSPEND gibt Windows "approximately two seconds": daher das kurze Limit.
 // Unbelegt (die Doku schweigt zu Sitzung 0): ob der Rückruf hier wirklich kommt; bei Modern Standby (S0ix) gibt es kein Suspend-Ereignis.
+// Herunterfahren oder Neustart: Windows schreibt dafür das Ereignis 1074 ins Systemprotokoll, sobald jemand es anstößt, also solange
+// das Netz noch da ist. WM_ENDSESSION unten kam auf dem PC nie an (Sitzung 0). Bricht jemand das Herunterfahren ab, stellt die Abfrage von HA
+// (alle 15 s) den Zustand wieder richtig.
+static const UINT TEST_SHUTDOWN = 1074;    // nur mit --data: stellt das Ereignis nach
+static DWORD WINAPI on_shutdown(EVT_SUBSCRIBE_NOTIFY_ACTION action, PVOID, EVT_HANDLE) {
+    if (action == EvtSubscribeActionDeliver) final_event("shutdown", 800);
+    return 0;
+}
+static void watch_shutdown() {   // das Abo gilt bis zum Ende des Hosts
+    if (EvtSubscribe(nullptr, nullptr, L"System", L"*[System[Provider[@Name='User32'] and EventID=1074]]", nullptr, nullptr, on_shutdown,
+                     EvtSubscribeToFutureEvents)) log("Meldungen: Herunterfahren aus dem Systemprotokoll");
+    else log("FEHLER: kein Ereignis für das Herunterfahren (Fehler " + std::to_string(GetLastError()) + ")");
+}
+
 static void power_event(ULONG type) {
     if (type == PBT_APMSUSPEND) final_event("suspend", 1300);
     else if (type == PBT_APMRESUMEAUTOMATIC || type == PBT_APMRESUMESUSPEND) changed(true, true);
@@ -244,7 +259,11 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w && !(l & ENDSESSION_LOGOFF)) final_event("shutdown", 800);
         return 0;
     }
-    if (g_test && m == g_test) { power_event((ULONG)w); return 0; }
+    if (g_test && m == g_test) {
+        if (w == TEST_SHUTDOWN) on_shutdown(EvtSubscribeActionDeliver, nullptr, nullptr);
+        else power_event((ULONG)w);
+        return 0;
+    }
     return DefWindowProcW(h, m, w, l);
 }
 
@@ -281,6 +300,7 @@ void notify_start() {
     static HPOWERNOTIFY reg;
     DWORD e = PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_CALLBACK, &params, &reg);
     if (e) log("FEHLER: keine Stromereignisse (Fehler " + std::to_string(e) + ")");
+    watch_shutdown();
     std::thread(ui).detach();
     std::thread(worker).detach();
     changed(true, false);
