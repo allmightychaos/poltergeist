@@ -47,6 +47,8 @@ WM_LBUTTONDOWN, WM_LBUTTONUP = 0x201, 0x202
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
 IDOK, IDCANCEL, IDYES, IDNO, VK_RETURN, VK_ESCAPE, VK_TAB = 1, 2, 6, 7, 13, 27, 9
 IP, OPEN = 100, 101
+UPD_ON, UPD_EVERY, UPD_LAST = 102, 103, 104
+CB_GETCOUNT, CB_GETCURSEL, CB_SETCURSEL = 0x146, 0x147, 0x14E
 VERSION = re.search(r'APP_VERSION "([^"]+)"', (Path(__file__).parent.parent / "native" / "version.h").read_text()).group(1)
 
 
@@ -204,6 +206,8 @@ def overflows(w):
         g.SelectObject(hdc, prev)
         g.DeleteObject(font)
         u.ReleaseDC(c, hdc)
+        if u.GetDlgCtrlID(c) == UPD_ON:   # Schalter: rechts 40 Pixel und Abstand statt links ein Symbol
+            avail = r.right - 52 * dpi // 96
         if rc.right > avail or rc.bottom > r.bottom:
             bad.append((t, avail, r.bottom, rc.right, rc.bottom))
     u.SetThreadDpiAwarenessContext(old)
@@ -474,6 +478,75 @@ class Settings(unittest.TestCase):
         want["ha_ip"] = "10.0.0.5"
         self.assertEqual(self.read(), want)
 
+    # ---------------------------------------------------------------- Updates
+    def upd_state(self, w):   # (Schalter an, Auswahl, Auswahl bedienbar)
+        c = children(w)
+        return self.checked(w, UPD_ON), u.SendMessageW(c[UPD_EVERY], CB_GETCURSEL, 0, None), bool(u.IsWindowEnabled(c[UPD_EVERY]))
+
+    def test_update_suche_laedt_die_werte_und_ungueltiges_gilt_als_taeglich(self):
+        for value, want in ((None, (True, 0, True)), ("daily", (True, 0, True)), ("weekly", (True, 1, True)), ("off", (False, 0, False)),
+                            ("nie", (True, 0, True)), ("OFF", (True, 0, True)), (5, (True, 0, True))):
+            c = dict(self.orig) if value is None else {**self.orig, "update_check": value}
+            self.save_config(c)
+            p, w = self.launch()
+            self.assertEqual(self.upd_state(w), want, value)
+            self.assertEqual(text(children(w)[UPD_ON]), "Automatisch nach Updates suchen")
+            self.assertEqual(text(children(w)[UPD_EVERY]), "Wöchentlich" if want[1] else "Täglich")
+            self.save(w)   # nichts geändert: auch ein ungültiger Wert bleibt stehen
+            self.exits(p)
+            self.assertEqual(self.read(), c, value)
+
+    def test_update_suche_wird_gespeichert(self):
+        p, w = self.launch()
+        u.SendMessageW(children(w)[UPD_EVERY], CB_SETCURSEL, 1, None)
+        self.save(w)
+        self.exits(p)
+        self.assertEqual(self.read(), {**self.orig, "update_check": "weekly"})
+        p, w = self.launch()
+        self.click(w, UPD_ON)
+        self.assertTrue(self.wait_for(lambda: self.upd_state(w) == (False, 1, False)))   # Auswahl ausgegraut
+        self.click(w, UPD_ON)
+        self.assertTrue(self.wait_for(lambda: self.upd_state(w) == (True, 1, True)))
+        self.click(w, UPD_ON)
+        self.assertTrue(self.wait_for(lambda: not self.checked(w, UPD_ON)))
+        self.save(w)
+        self.exits(p)
+        self.assertEqual(self.read()["update_check"], "off")
+        p, w = self.launch()
+        self.click(w, UPD_ON)
+        self.assertTrue(self.wait_for(lambda: self.checked(w, UPD_ON)))
+        self.save(w)
+        self.exits(p)
+        self.assertEqual(self.read()["update_check"], "daily")
+
+    def test_update_suche_zeigt_die_letzte_suche(self):
+        f = self.data / "update-check.json"
+        for content, start, end in ((None, "Noch nie gesucht", "gesucht"), ("{kaputt", "Noch nie gesucht", "gesucht"),
+                                    ({"checked": 1790000000, "error": ""}, "Zuletzt gesucht: ", ""),
+                                    ({"checked": 1790000000, "error": "network"}, "Zuletzt gesucht: ", ", fehlgeschlagen")):
+            if content is not None:
+                f.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+            p, w = self.launch()
+            t = text(children(w)[UPD_LAST])
+            self.assertTrue(t.startswith(start) and t.endswith(end), t)
+            if isinstance(content, dict):
+                self.assertIn("2026", t)
+                self.assertEqual("fehlgeschlagen" in t, bool(content["error"]), t)
+            self.save(w)
+            self.exits(p)
+
+    def test_update_suche_englisch_und_nichts_abgeschnitten(self):
+        (self.data / "update-check.json").write_text(json.dumps({"checked": 1798758000, "error": "network"}), encoding="utf-8")   # langes Datum
+        for lang, label, every, start in (("de", "Automatisch nach Updates suchen", "Täglich", "Zuletzt gesucht: "),
+                                          ("en", "Check for updates automatically", "Daily", "Last checked: ")):
+            p, w = self.launch(lang=lang)
+            c = children(w)
+            self.assertEqual((text(c[UPD_ON]), text(c[UPD_EVERY])), (label, every))
+            self.assertTrue(text(c[UPD_LAST]).startswith(start), text(c[UPD_LAST]))
+            self.assertEqual(overflows(w), [], lang)
+            self.save(w)
+            self.exits(p)
+
     # ---------------------------------------------------------------- Fehler
     def test_ungueltige_eingaben_speichern_nichts(self):
         p, w = self.launch()
@@ -555,7 +628,7 @@ class Settings(unittest.TestCase):
         c = children(w)
         tid = tid_of(w)
         self.assertTrue(self.wait_for(lambda: focus_of(tid) == c[IP]))   # der Fokus kommt kurz nach dem Anzeigen
-        order = [IP, box(0), box(0, 1), box(0, 2), box(0, 3), box(0, 4), box(0, 5), box(0, 5) + 50, box(2), OPEN, IDOK, IDCANCEL, IP]
+        order = [IP, UPD_ON, UPD_EVERY, box(0), box(0, 1), box(0, 2), box(0, 3), box(0, 4), box(0, 5), box(0, 5) + 50, box(2), OPEN, IDOK, IDCANCEL, IP]
         for want in order[1:]:   # box(1) ist abgeschaltet und wird übersprungen
             u.PostMessageW(focus_of(tid), WM_KEYDOWN, VK_TAB, 0)   # Tab gilt ab dem Fenster der Nachricht
             self.assertTrue(self.wait_for(lambda: focus_of(tid) == c[want]), want)

@@ -1,4 +1,4 @@
-// Einstellungsfenster (Adminrechte, vom Tray gestartet): HA-Adresse, je Add-on ein/aus und die Felder aus "settings" im Manifest.
+// Einstellungsfenster (Adminrechte, vom Tray gestartet): HA-Adresse, Suche nach Updates, je Add-on ein/aus und die Felder aus "settings" im Manifest.
 // Gespeichert wird in config.json, und zwar nur, was hier geändert wurde: Der Host und das Einrichten schreiben auch in die Datei.
 #include "app.h"
 #include "ui.h"
@@ -7,7 +7,7 @@
 #include <commdlg.h>
 #include <shellapi.h>
 
-enum { ID_IP = 100, ID_OPEN = 101, ID_ADDON = 1000 };   // Add-on i: 1000 + 100 * i = Kästchen, +1+j = Feld j, +51+j = "Durchsuchen…"
+enum { ID_IP = 100, ID_OPEN = 101, ID_UPD_ON = 102, ID_UPD_EVERY = 103, ID_UPD_LAST = 104, ID_ADDON = 1000 };   // Add-on i: 1000 + 100 * i = Kästchen, +1+j = Feld j, +51+j = "Durchsuchen…"
 static const wchar_t PAGE_CLASS[] = APP_NAME L".SettingsPage";
 static const wchar_t TAG[] = L"Poltergeist.Data";
 
@@ -24,6 +24,8 @@ static std::vector<Field> g_fields;
 static HWND g_main, g_page;
 static HFONT g_font, g_bold, g_big;
 static std::wstring g_cfg_path;
+static HWND g_upd_on, g_upd_every;   // Updates: Schalter und Häufigkeit, zusammen der Config-Wert "update_check"
+static std::string g_upd_first;      // Wert beim Öffnen
 
 static std::wstring text_of(HWND h) {
     int n = GetWindowTextLengthW(h);
@@ -93,6 +95,75 @@ static std::wstring num_hint(const Field& f) {
     return s;
 }
 
+// ---------------------------------------------------------------- Updates
+static std::string upd_mode() {
+    if (SendMessageW(g_upd_on, BM_GETCHECK, 0, 0) != BST_CHECKED) return "off";
+    return SendMessageW(g_upd_every, CB_GETCURSEL, 0, 0) == 1 ? "weekly" : "daily";
+}
+// aus der Ergebnisdatei der Prüfung, Datum und Uhrzeit im Format des Benutzers
+static std::wstring last_checked() {
+    std::wstring never = T(L"Noch nie gesucht", L"Never checked");
+    std::string text;
+    Json j;
+    if (!read_file(data_dir() + L"\\update-check.json", text) || !Json::parse(text, j)) return never;
+    long long at = j.num("checked", 0);
+    if (at <= 0) return never;
+    ULARGE_INTEGER u;
+    u.QuadPart = (at + 11644473600ll) * 10000000ull;
+    FILETIME ft = { u.LowPart, u.HighPart };
+    SYSTEMTIME utc, local;
+    wchar_t d[80], t[80];
+    if (!FileTimeToSystemTime(&ft, &utc) || !SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local)
+        || !GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &local, nullptr, d, 80, nullptr)
+        || !GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &local, nullptr, t, 80)) return never;
+    return std::wstring(T(L"Zuletzt gesucht: ", L"Last checked: ")) + d + L" " + t + (j.str("error").empty() ? L"" : T(L", fehlgeschlagen", L", failed"));
+}
+// Das Kästchen als Schalter im Stil von Windows 11: Text links, Schalter rechts. Bedienung und Zustand bleiben die eines Kästchens.
+static void draw_switch(const NMCUSTOMDRAW& d) {
+    HWND c = d.hdr.hwndFrom;
+    HDC dc = d.hdc;
+    bool on = SendMessageW(c, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    RECT r;
+    GetClientRect(c, &r);
+    FillRect(dc, &r, GetSysColorBrush(COLOR_WINDOW));
+    int w = px(40), h = px(20);
+    RECT tr = { 0, 0, r.right - w - px(12), r.bottom };
+    std::wstring label = text_of(c);
+    HGDIOBJ old_font = SelectObject(dc, (HGDIOBJ)SendMessageW(c, WM_GETFONT, 0, 0));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+    DrawTextW(dc, label.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    SelectObject(dc, old_font);
+
+    const int s = 4;   // GDI glättet nicht: vierfach zeichnen und verkleinern
+    HDC m = CreateCompatibleDC(dc);
+    HBITMAP bmp = CreateCompatibleBitmap(dc, w * s, h * s);
+    HGDIOBJ old_bmp = SelectObject(m, bmp);
+    RECT all = { 0, 0, w * s, h * s };
+    FillRect(m, &all, GetSysColorBrush(COLOR_WINDOW));
+    COLORREF accent = RGB(0x6b, 0x46, 0xc1), gray = GetSysColor(COLOR_GRAYTEXT);   // Lila wie das Icon
+    HBRUSH track = CreateSolidBrush(on ? accent : GetSysColor(COLOR_WINDOW)), knob = CreateSolidBrush(on ? RGB(255, 255, 255) : gray);
+    HPEN pen = CreatePen(PS_INSIDEFRAME, px(1) * s, on ? accent : gray);
+    HGDIOBJ old_brush = SelectObject(m, track), old_pen = SelectObject(m, pen);
+    RoundRect(m, 0, 0, w * s, h * s, h * s, h * s);
+    int size = px(12) * s, gap = (h * s - size) / 2, x = on ? w * s - gap - size : gap;
+    SelectObject(m, knob);
+    SelectObject(m, GetStockObject(NULL_PEN));
+    Ellipse(m, x, gap, x + size + 1, gap + size + 1);
+    SetStretchBltMode(dc, HALFTONE);
+    SetBrushOrgEx(dc, 0, 0, nullptr);
+    StretchBlt(dc, r.right - w, (r.bottom - h) / 2, w, h, m, 0, 0, w * s, h * s, SRCCOPY);
+    SelectObject(m, old_brush);
+    SelectObject(m, old_pen);
+    SelectObject(m, old_bmp);
+    DeleteObject(track);
+    DeleteObject(knob);
+    DeleteObject(pen);
+    DeleteObject(bmp);
+    DeleteDC(m);
+    if (GetFocus() == c && !(SendMessageW(c, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) DrawFocusRect(dc, &r);
+}
+
 // ---------------------------------------------------------------- Inhalt
 static bool exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
@@ -109,6 +180,20 @@ static int build(const std::vector<Addon>& addons, const Json& cfg) {
     SendMessageW(e, EM_SETCUEBANNER, TRUE, (LPARAM)ip_cue());
     g_fields.push_back({ "", "ha_ip", ip_label(), ip, Json::Str, e, false, false, false, 0, 0 });
     y += 52;
+    add(g_page, L"STATIC", L"Updates", SS_NOPREFIX, 24, y, 472, 22, 0, g_bold);
+    y += 28;
+    std::string mode = cfg.str("update_check");
+    g_upd_first = mode == "off" || mode == "weekly" ? mode : "daily";
+    g_upd_on = add(g_page, L"BUTTON", T(L"Automatisch nach Updates suchen", L"Check for updates automatically"), WS_TABSTOP | BS_AUTOCHECKBOX, 24, y, 472, 24, ID_UPD_ON, g_font);
+    SendMessageW(g_upd_on, BM_SETCHECK, g_upd_first != "off" ? BST_CHECKED : BST_UNCHECKED, 0);
+    y += 32;
+    g_upd_every = add(g_page, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, 24, y, 130, 120, ID_UPD_EVERY, g_font);
+    SendMessageW(g_upd_every, CB_ADDSTRING, 0, (LPARAM)T(L"Täglich", L"Daily"));
+    SendMessageW(g_upd_every, CB_ADDSTRING, 0, (LPARAM)T(L"Wöchentlich", L"Weekly"));
+    SendMessageW(g_upd_every, CB_SETCURSEL, g_upd_first == "weekly" ? 1 : 0, 0);
+    EnableWindow(g_upd_every, g_upd_first != "off");
+    add(g_page, L"STATIC", last_checked().c_str(), SS_NOPREFIX, 166, y + 4, 330, 22, ID_UPD_LAST, g_font);
+    y += 48;
     add(g_page, L"STATIC", L"Add-ons", SS_NOPREFIX, 24, y, 472, 22, 0, g_bold);
     y += 28;
     if (addons.empty()) {
@@ -203,7 +288,14 @@ static LRESULT CALLBACK page_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_COMMAND: return SendMessageW(g_main, m, wp, lp);
     case WM_CTLCOLORSTATIC:
         SetBkMode((HDC)wp, TRANSPARENT);
+        if (GetDlgCtrlID((HWND)lp) == ID_UPD_LAST) SetTextColor((HDC)wp, GetSysColor(COLOR_GRAYTEXT));
         return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+    case WM_NOTIFY: {
+        const NMCUSTOMDRAW* d = (const NMCUSTOMDRAW*)lp;
+        if (d->hdr.idFrom != ID_UPD_ON || d->hdr.code != NM_CUSTOMDRAW || d->dwDrawStage != CDDS_PREPAINT) break;
+        draw_switch(*d);
+        return CDRF_SKIPDEFAULT;
+    }
     case WM_MOUSEWHEEL:
         scroll_to(scroll_pos() - GET_WHEEL_DELTA_WPARAM(wp) * px(48) / WHEEL_DELTA);
         return 0;
@@ -248,6 +340,9 @@ static void save(HWND w) {
         if (f.addon.empty() && !valid_ip(v)) return bad_input(w, ip_error(), f.ctl);
         if (f.kind == Json::Num && !parse_num(f, v, nums[i])) return bad_input(w, T(L"„", L"\u201c") + f.label + T(L"“: Bitte ", L"\u201d: Please enter ") + num_hint(f) + T(L" eingeben.", L"."), f.ctl);
     }
+    std::string mode = upd_mode();
+    bool mode_changed = mode != g_upd_first;
+    any = any || mode_changed;
     auto addons = scan_addons();
     Json c;   // frisch lesen: Host und Einrichten haben seit dem Öffnen evtl. selbst geschrieben
     if (!read_config(addons, c)) return broken(w);
@@ -278,6 +373,7 @@ static void save(HWND w) {
                 else if (f.kind == Json::Num) { Json n; n.type = Json::Num; n.s = nums[i]; s[f.key] = n; }
                 else s[f.key] = Json(narrow(v));
             }
+            if (mode_changed) c["update_check"] = mode;
             if (!write_file(g_cfg_path, c.dump(2))) err = 3;
         }
         unlock_config(lk);
@@ -313,6 +409,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (id == IDOK) save(w);
         else if (id == IDCANCEL) DestroyWindow(w);
         else if (id == ID_OPEN) open_config();
+        else if (id == ID_UPD_ON && HIWORD(wp) == BN_CLICKED) EnableWindow(g_upd_every, upd_mode() != "off");
         else if (id >= ID_ADDON && (id - ID_ADDON) % 100 >= 50 && HIWORD(wp) == BN_CLICKED) browse(id - 50);
         return 0;
     }

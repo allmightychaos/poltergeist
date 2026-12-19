@@ -1,5 +1,5 @@
 // Auto-Updates. Installiert wird nur auf Klick, nie von selbst.
-//   Host      update_start(): ein Thread wartet ohne Polling auf die Ereignisse "Prüfen" und "Installieren" und auf den Tageszeitpunkt.
+//   Host      update_start(): ein Thread wartet ohne Polling auf die Ereignisse "Prüfen" und "Installieren" und auf den Zeitpunkt der automatischen Suche.
 //   --update-check          Hilfsprozess (nur er lädt WinHTTP): fragt die Releases ab und schreibt update-check.json im Datenordner.
 //   --update-apply ORDNER PID STARTZEIT   Hilfsprozess als SYSTEM: lädt herunter, prüft die Signatur, lässt die neue exe einen Selbsttest
 //                           (--selftest) bestehen, tauscht Add-ons und exe aus, startet den Host neu und stellt die alte Fassung zurück,
@@ -592,22 +592,37 @@ Reply update_install(const std::string& ip, bool via_event) {
     return r;
 }
 
+// Ist die automatische Suche jetzt an der Reihe? Config "update_check": "off" nie, "weekly" nur 7 Tage nach der letzten Suche (auch einer von Hand),
+// alles andere (auch fehlend) "daily".
+static bool auto_check_due(long long now) {
+    std::string mode = read_cfg().str("update_check");
+    if (mode == "off") return false;
+    if (mode != "weekly") return true;
+    Json chk;
+    long long last = read_json(dfile(L"update-check.json"), chk) ? chk.num("checked", 0) : 0;
+    return last > now || now - last >= 7 * 86400;   // eine Zeit in der Zukunft (Uhr zurückgestellt) zählt nicht
+}
+
 static void update_thread() {
     Json c = read_cfg();
     long long delay = data_dir_custom() ? c.num("update_check_delay", 600) : 600;
     long long next = (long long)time(nullptr) + delay;
     HANDLE ev[2] = { g_ev_check, g_ev_install };
     for (;;) {
-        long long now = (long long)time(nullptr), wait = next - now;
-        DWORD ms = wait <= 0 ? 0 : (DWORD)std::min<long long>(wait, 3600) * 1000;   // höchstens stündlich aufwachen (Standby verlängert Wartezeiten)
-        DWORD r = WaitForMultipleObjects(2, ev, FALSE, ms);
+        long long iv = data_dir_custom() ? read_cfg().num("update_check_interval", 86400) : 86400;
+        long long now = (long long)time(nullptr);
+        if (now >= next && auto_check_due(now)) {
+            do_check();
+            next = (long long)time(nullptr) + iv;
+            continue;
+        }
+        // höchstens stündlich aufwachen (Standby verlängert Wartezeiten). Ist die Zeit um, aber nichts fällig, wird dann die Config neu angesehen:
+        // eine Änderung in den Einstellungen wirkt so ohne Neustart.
+        long long cap = std::min<long long>(iv, 3600), wait = next > now ? std::min(next - now, cap) : cap;
+        DWORD r = WaitForMultipleObjects(2, ev, FALSE, (DWORD)wait * 1000);
         if (r == WAIT_OBJECT_0) do_check();
         else if (r == WAIT_OBJECT_0 + 1) update_install("lokal", true);
-        else if (r == WAIT_TIMEOUT && (long long)time(nullptr) >= next) {
-            do_check();
-            long long iv = data_dir_custom() ? read_cfg().num("update_check_interval", 86400) : 86400;
-            next = (long long)time(nullptr) + iv;
-        } else if (r != WAIT_TIMEOUT) Sleep(1000);
+        else if (r != WAIT_TIMEOUT) Sleep(1000);
     }
 }
 

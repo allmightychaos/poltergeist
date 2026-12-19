@@ -340,6 +340,45 @@ class Update(unittest.TestCase):
         self.assertEqual(self.req("POST", "/update/install")[0], 404)
         self.untouched()
 
+    # ---------------------------------------------------------------- Automatische Suche ("update_check")
+    def set_cfg(self, **extra):
+        (self.data / "config.json").write_text(json.dumps({**self.cfg, "update_check_interval": 1, **extra}))
+
+    def test_off_sucht_nur_von_hand_und_die_aenderung_wirkt_ohne_neustart(self):
+        self.srv.add("v0.7.2", self.good)
+        self.start(update_check="off", update_check_interval=1)
+        time.sleep(3)
+        self.assertEqual((self.srv.hits, self.upd()["checked"]), ([], 0))
+        self.assertTrue(self.check_now()["available"])   # von Hand geht immer
+        n = len(self.srv.hits)
+        time.sleep(3)
+        self.assertEqual(len(self.srv.hits), n)
+        self.set_cfg(update_check="daily")
+        self.assertTrue(self.wait_for(lambda: len(self.srv.hits) > n, 10), self.log())
+
+    def test_weekly_sucht_erst_nach_7_tagen(self):
+        self.srv.add("v0.7.2", self.good)
+        last = self.data / "update-check.json"
+        last.write_text(json.dumps({"checked": int(time.time()) - 6 * 86400}))
+        self.start(update_check="weekly", update_check_interval=1)
+        time.sleep(3)
+        self.assertEqual(self.srv.hits, [])
+        last.write_text(json.dumps({"checked": int(time.time()) - 7 * 86400}))
+        self.assertTrue(self.wait_for(lambda: self.upd()["available"], 10), self.log())
+        n = len(self.srv.hits)
+        time.sleep(3)
+        self.assertEqual(len(self.srv.hits), n)   # gerade gesucht: eine Woche Ruhe
+
+    def test_weekly_ohne_fruehere_suche_sucht_nach_dem_start(self):
+        self.srv.add("v0.7.2", self.good)
+        self.start(update_check="weekly")
+        self.assertTrue(self.wait_for(lambda: self.upd()["available"]), self.log())
+
+    def test_ungueltiger_wert_gilt_als_daily(self):
+        self.srv.add("v0.7.2", self.good)
+        self.start(update_check=["off"])
+        self.assertTrue(self.wait_for(lambda: self.upd()["available"]), self.log())
+
     # ---------------------------------------------------------------- Installieren
     def test_install_braucht_token(self):
         self.release_good()
