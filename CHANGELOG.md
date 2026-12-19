@@ -4,6 +4,11 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.7.5 – 2026-12-19
+
+- Weniger Speicher: Poltergeist nutzt den Segment-Heap von Windows (`core/native/app.manifest`). Gemessen rund 0,8 MB private Bytes weniger im Host und 0,9–1,1 MB im Tray; der private Working Set bleibt fast gleich.
+- Version 0.7.5.
+
 ## 0.7.4 – 2026-12-19
 
 - Das Rechtsklickmenü am Tray-Symbol ist neu gezeichnet (Windows-11-Stil, hell und dunkel nach der Windows-Einstellung, hoher Kontrast mit den Systemfarben, Skalierung je Bildschirm), mit Statuspunkt und Version im Kopf. Einträge und Befehle sind dieselben; Tastatur und Vorlesefunktion bleiben erhalten.
