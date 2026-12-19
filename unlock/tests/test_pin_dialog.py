@@ -13,6 +13,8 @@ from ctypes import wintypes
 from pathlib import Path
 
 EXE = Path(os.environ["USERPROFILE"]) / "poltergeist-build" / "addons" / "unlock" / "unlock.exe"
+THEME = Path(__file__).parent.parent / "native" / "theme.h"
+CORE_THEME = Path(__file__).parents[2] / "core" / "native" / "ui" / "theme.h"   # nur im gemeinsamen Repo vorhanden
 u = ctypes.WinDLL("user32", use_last_error=True)
 u.FindWindowW.restype = u.GetDlgItem.restype = wintypes.HWND
 u.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
@@ -91,6 +93,12 @@ def decrypt(raw):
     src, out = Blob(len(raw), ctypes.cast(ctypes.create_string_buffer(raw), ctypes.POINTER(ctypes.c_char))), Blob()
     assert ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(src), None, None, None, None, 1, ctypes.byref(out))
     return out.p[:out.n]
+
+
+class Theme(unittest.TestCase):
+    @unittest.skipUnless(CORE_THEME.exists(), "kein core/ daneben")
+    def test_theme_ist_die_kopie_des_kerns(self):
+        self.assertEqual(THEME.read_text(encoding="utf-8"), CORE_THEME.read_text(encoding="utf-8"))
 
 
 @unittest.skipUnless(EXE.exists(), "unlock.exe nicht gebaut")
