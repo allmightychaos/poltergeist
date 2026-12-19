@@ -52,13 +52,14 @@ constexpr int ICON = 16, CHEVRON = 16;
 }
 
 // Schriften. fallback: wenn face fehlt (Windows 10). oversample: Symbole werden 4-fach gezeichnet und verkleinert.
+// Fett immer "Segoe UI Semibold": die Variable-Schriften fettet GDI bei FW_SEMIBOLD künstlich (verschwommen).
 enum Font { TEXT, BOLD, SMALL, TITLE, ICON, FONT_COUNT };
 struct FontDef { int size, weight; const wchar_t* face; const wchar_t* fallback; int oversample; };
 constexpr FontDef FONTS[FONT_COUNT] = {
     { 14, FW_NORMAL, L"Segoe UI Variable Text", L"Segoe UI", 1 },
-    { 14, FW_SEMIBOLD, L"Segoe UI Variable Text", L"Segoe UI", 1 },
+    { 14, FW_SEMIBOLD, L"Segoe UI Semibold", L"Segoe UI", 1 },
     { 12, FW_NORMAL, L"Segoe UI Variable Small", L"Segoe UI", 1 },
-    { 28, FW_SEMIBOLD, L"Segoe UI Variable Display", L"Segoe UI", 1 },
+    { 28, FW_SEMIBOLD, L"Segoe UI Semibold", L"Segoe UI", 1 },
     { 13, FW_NORMAL, L"Segoe Fluent Icons", L"Segoe MDL2 Assets", 4 },
 };
 
