@@ -2,6 +2,7 @@
 // Gespeichert wird in config.json, und zwar nur, was hier geändert wurde: Der Host und das Einrichten schreiben auch in die Datei.
 #include "app.h"
 #include "ui.h"
+#include "ui/control.h"
 #include <algorithm>
 #include <commctrl.h>
 #include <commdlg.h>
@@ -118,50 +119,17 @@ static std::wstring last_checked() {
         || !GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &local, nullptr, t, 80)) return never;
     return std::wstring(T(L"Zuletzt gesucht: ", L"Last checked: ")) + d + L" " + t + (j.str("error").empty() ? L"" : T(L", fehlgeschlagen", L", failed"));
 }
-// Das Kästchen als Schalter im Stil von Windows 11: Text links, Schalter rechts. Bedienung und Zustand bleiben die eines Kästchens.
-static void draw_switch(const NMCUSTOMDRAW& d) {
-    HWND c = d.hdr.hwndFrom;
-    HDC dc = d.hdc;
-    bool on = SendMessageW(c, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    RECT r;
-    GetClientRect(c, &r);
-    FillRect(dc, &r, GetSysColorBrush(COLOR_WINDOW));
-    int w = px(40), h = px(20);
-    RECT tr = { 0, 0, r.right - w - px(12), r.bottom };
-    std::wstring label = text_of(c);
-    HGDIOBJ old_font = SelectObject(dc, (HGDIOBJ)SendMessageW(c, WM_GETFONT, 0, 0));
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-    DrawTextW(dc, label.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-    SelectObject(dc, old_font);
-
-    const int s = 4;   // GDI glättet nicht: vierfach zeichnen und verkleinern
-    HDC m = CreateCompatibleDC(dc);
-    HBITMAP bmp = CreateCompatibleBitmap(dc, w * s, h * s);
-    HGDIOBJ old_bmp = SelectObject(m, bmp);
-    RECT all = { 0, 0, w * s, h * s };
-    FillRect(m, &all, GetSysColorBrush(COLOR_WINDOW));
-    COLORREF accent = RGB(0x6b, 0x46, 0xc1), gray = GetSysColor(COLOR_GRAYTEXT);   // Lila wie das Icon
-    HBRUSH track = CreateSolidBrush(on ? accent : GetSysColor(COLOR_WINDOW)), knob = CreateSolidBrush(on ? RGB(255, 255, 255) : gray);
-    HPEN pen = CreatePen(PS_INSIDEFRAME, px(1) * s, on ? accent : gray);
-    HGDIOBJ old_brush = SelectObject(m, track), old_pen = SelectObject(m, pen);
-    RoundRect(m, 0, 0, w * s, h * s, h * s, h * s);
-    int size = px(12) * s, gap = (h * s - size) / 2, x = on ? w * s - gap - size : gap;
-    SelectObject(m, knob);
-    SelectObject(m, GetStockObject(NULL_PEN));
-    Ellipse(m, x, gap, x + size + 1, gap + size + 1);
-    SetStretchBltMode(dc, HALFTONE);
-    SetBrushOrgEx(dc, 0, 0, nullptr);
-    StretchBlt(dc, r.right - w, (r.bottom - h) / 2, w, h, m, 0, 0, w * s, h * s, SRCCOPY);
-    SelectObject(m, old_brush);
-    SelectObject(m, old_pen);
-    SelectObject(m, old_bmp);
-    DeleteObject(track);
-    DeleteObject(knob);
-    DeleteObject(pen);
-    DeleteObject(bmp);
-    DeleteDC(m);
-    if (GetFocus() == c && !(SendMessageW(c, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) DrawFocusRect(dc, &r);
+// Das Kästchen als Schalter im Stil von Windows 11 (ui/). Bedienung und Zustand bleiben die eines Kästchens.
+static void paint_switch(const NMCUSTOMDRAW& d) {
+    ui::Switch s;
+    GetClientRect(d.hdr.hwndFrom, &s.r);
+    s.label = text_of(d.hdr.hwndFrom);
+    s.on = SendMessageW(d.hdr.hwndFrom, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    s.state = ui::native_state(d);
+    ui::Canvas cv(s.r.right, s.r.bottom, g_dpi);
+    cv.fill(ui::sys(COLOR_WINDOW));      // Grund wie das übrige Fenster, das noch nicht umgestellt ist
+    s.paint(cv, ui::theme(false));       // und deshalb immer hell (bei hohem Kontrast Systemfarben)
+    cv.copy_to(d.hdc);
 }
 
 // ---------------------------------------------------------------- Inhalt
@@ -293,7 +261,7 @@ static LRESULT CALLBACK page_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_NOTIFY: {
         const NMCUSTOMDRAW* d = (const NMCUSTOMDRAW*)lp;
         if (d->hdr.idFrom != ID_UPD_ON || d->hdr.code != NM_CUSTOMDRAW || d->dwDrawStage != CDDS_PREPAINT) break;
-        draw_switch(*d);
+        paint_switch(*d);
         return CDRF_SKIPDEFAULT;
     }
     case WM_MOUSEWHEEL:

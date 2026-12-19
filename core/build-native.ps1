@@ -7,7 +7,7 @@ if (-not $vs) { throw "Visual Studio C++-Werkzeuge nicht gefunden" }
 $obj = Join-Path $Out "obj"
 Remove-Item "$Out\Poltergeist.exe" -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $obj -Force | Out-Null
-$src = (Get-ChildItem "$PSScriptRoot\native\*.cpp" | ForEach-Object { "`"$($_.FullName)`"" }) -join " "
+$src = (Get-ChildItem "$PSScriptRoot\native\*.cpp", "$PSScriptRoot\native\ui\*.cpp" | ForEach-Object { "`"$($_.FullName)`"" }) -join " "
 $bat = Join-Path $obj "build.bat"
 $vdef = if ($TestVersion) { '/DAPP_VERSION=\"' + $TestVersion + '\"' } else { "" }
 @"
