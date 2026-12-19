@@ -86,8 +86,10 @@ void Field::draw(Canvas& cv, const Theme& t) const {
 
 // ---------------------------------------------------------------- Menüzeile und Karte
 void MenuRow::draw(Canvas& cv, const Theme& t) const {
-    if (!is(DISABLED) && (state & (HOVER | PRESSED))) cv.shape(r, cv.s(sz::RADIUS), is(PRESSED) ? t.press : t.hover);
-    int pad = cv.s(sz::PAD), left = r.left + pad, right_edge = r.right - pad;
+    RECT area = r;   // r ist die Zeile samt Platz für den Fokusrahmen
+    InflateRect(&area, -cv.s(sz::FOCUS_GAP), -cv.s(sz::FOCUS_GAP));
+    if (!is(DISABLED) && (state & (HOVER | PRESSED))) cv.shape(area, cv.s(sz::RADIUS), is(PRESSED) ? t.press : t.hover);
+    int pad = cv.s(sz::PAD), left = area.left + pad, right_edge = area.right - pad;
     cv.text(ICON, ink(t, t.icon), icon, { left, r.top, left + cv.s(sz::ICON), r.bottom }, DT_CENTER);
     RECT body = { left + cv.s(sz::ICON + sz::GAP), r.top, right_edge, r.bottom };
     cv.text(TEXT, ink(t, muted ? t.grey : t.text), text.c_str(), body);

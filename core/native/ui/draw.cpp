@@ -54,9 +54,18 @@ void Canvas::shape(const RECT& r, int radius, Ink c, int stroke) {
 }
 
 // Schriften für die zuletzt benutzte DPI; fehlt eine (Windows 10), gilt der Ersatz
+static HFONT fonts[FONT_COUNT];
+static int built[FONT_COUNT];
+
+void release_fonts() {
+    for (int f = 0; f < FONT_COUNT; f++) {
+        if (fonts[f]) DeleteObject(fonts[f]);
+        fonts[f] = nullptr;
+        built[f] = 0;
+    }
+}
+
 static HFONT font_for(Font f, int dpi) {
-    static HFONT fonts[FONT_COUNT];
-    static int built[FONT_COUNT];
     if (built[f] == dpi) return fonts[f];
     if (fonts[f]) DeleteObject(fonts[f]);
     const FontDef& d = FONTS[f];
@@ -106,6 +115,14 @@ void Canvas::text(Font font, Ink c, const wchar_t* str, const RECT& r, UINT flag
     SelectObject(md, old_bmp);
     DeleteObject(mask);
     DeleteDC(md);
+}
+
+int Canvas::text_width(Font font, const wchar_t* str) const {
+    HGDIOBJ prev = SelectObject(dc, font_for(font, dpi));
+    SIZE size = {};
+    GetTextExtentPoint32W(dc, str, (int)wcslen(str), &size);
+    SelectObject(dc, prev);
+    return size.cx / FONTS[font].oversample;
 }
 
 void Canvas::copy_to(HDC target) const {

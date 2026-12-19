@@ -1,7 +1,10 @@
 // Tray-Symbol (läuft als normaler Benutzer). Alles, was Adminrechte braucht, macht ein kurzlebiger zweiter Aufruf
 // dieser exe nach der Windows-Abfrage. Auch der Dateidialog läuft dort, damit das Tray klein bleibt.
 #include "app.h"
+#include "ui/flyout.h"
+#include "ui/theme.h"
 #include <commdlg.h>
+#include <imm.h>
 #include <shellapi.h>
 #include <algorithm>
 #include <ctime>
@@ -9,7 +12,7 @@
 #include <set>
 #include <thread>
 
-enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, WM_RUNNING, WM_STOP_DONE, WM_COPY_DONE, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_CODE, ID_TOKEN, ID_SECRET, ID_SETTINGS, ID_EXIT, ID_START, ID_UPD_INSTALL, ID_UPD_CHECK, ID_SETUP = 100 };
+enum { WM_TRAY = WM_APP + 1, WM_SETUP_DONE, WM_RUNNING, WM_STOP_DONE, WM_COPY_DONE, ID_STATE = 1, ID_ADD, ID_FOLDER, ID_CODE, ID_TOKEN, ID_SECRET, ID_SETTINGS, ID_EXIT, ID_START, ID_UPD_INSTALL, ID_UPD_CHECK, ID_YAML, ID_SETUP = 100 };
 static UINT g_taskbar_created;
 static NOTIFYICONDATAW g_icon = { sizeof g_icon };
 
@@ -237,39 +240,100 @@ static void CALLBACK exe_changed(HWND w, UINT, UINT_PTR id, DWORD) {
     }
 }
 
-static void show_menu(HWND w) {
-    open_uwatch();   // falls der Host inzwischen gestartet ist
-    HMENU m = CreatePopupMenu();
-    bool running = host_running();
-    AppendMenuW(m, MF_GRAYED, ID_STATE, running ? T(APP_NAME L" läuft", APP_NAME L" is running") : T(APP_NAME L" läuft nicht", APP_NAME L" is not running"));
-    auto addons = scan_addons();
-    if (addons.empty()) AppendMenuW(m, MF_GRAYED, ID_STATE, T(L"Keine Add-ons installiert", L"No add-ons installed"));
-    for (size_t i = 0; i < addons.size(); i++) {
-        std::wstring text = L"   " + mtext(addons[i].manifest, "title", addons[i].name), setup = setup_label(addons[i].manifest);
-        if (setup.empty()) AppendMenuW(m, MF_GRAYED, ID_STATE, text.c_str());
-        else AppendMenuW(m, 0, ID_SETUP + i, (text + L": " + setup).c_str());
-    }
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    if (running && g_upd_ok && g_upd.state == "installing") AppendMenuW(m, MF_GRAYED, ID_STATE, T(L"Update wird installiert…", L"Installing update…"));
-    else if (running && g_upd_ok && g_upd.avail) AppendMenuW(m, 0, ID_UPD_INSTALL, T((L"Update auf " + widen(g_upd.latest) + L" installieren").c_str(), (L"Install update to " + widen(g_upd.latest)).c_str()));
-    AppendMenuW(m, running ? 0 : MF_GRAYED, ID_UPD_CHECK, T(L"Nach Updates suchen", L"Check for updates"));
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, 0, ID_ADD, T(L"Add-on hinzufügen…", L"Add add-on…"));
-    AppendMenuW(m, 0, ID_FOLDER, T(L"Add-on-Ordner öffnen", L"Open add-on folder"));
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, 0, ID_CODE, T(L"Verbindungscode kopieren", L"Copy connection code"));
-    HMENU yaml = CreatePopupMenu();   // wird mit m zerstört
-    AppendMenuW(yaml, 0, ID_TOKEN, T(L"Token kopieren", L"Copy token"));
-    AppendMenuW(yaml, 0, ID_SECRET, T(L"Geheimnis kopieren", L"Copy secret"));
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)yaml, T(L"Für YAML", L"For YAML"));
-    AppendMenuW(m, 0, ID_SETTINGS, T(L"Einstellungen…", L"Settings…"));
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, 0, running ? ID_EXIT : ID_START, running ? T(APP_NAME L" beenden", L"Quit " APP_NAME) : T(APP_NAME L" starten", L"Start " APP_NAME));
+// Symbol eines Add-ons nach seinem Ordnernamen (nur Zierde; unbekannte bekommen ein allgemeines)
+static const wchar_t* addon_icon(const std::string& name) {
+    if (name == "unlock") return ui::sym::UNLOCK;
+    if (name == "power") return ui::sym::POWER;
+    if (name == "powerplan") return ui::sym::ENERGY;
+    if (name == "gw2") return ui::sym::GAME;
+    return ui::sym::ADDON;
+}
+
+// Hell oder dunkel nach der Windows-Einstellung für Apps (POLTERGEIST_THEME erzwingt es, nur mit --data)
+static bool dark_mode() {
+    wchar_t v[8] = L"";
+    if (data_dir_custom() && GetEnvironmentVariableW(L"POLTERGEIST_THEME", v, 8)) return !wcscmp(v, L"dark");
+    DWORD light = 1, n = sizeof light;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &n);
+    return !light;
+}
+
+// Steht der Mauszeiger auf unserem Symbol? (POLTERGEIST_ON_ICON stellt das in Tests nach, nur mit --data)
+static bool on_icon(HWND w) {
+    if (data_dir_custom() && GetEnvironmentVariableW(L"POLTERGEIST_ON_ICON", nullptr, 0)) return true;
+    DPI_AWARENESS_CONTEXT before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);   // beide in echten Pixeln
+    NOTIFYICONIDENTIFIER icon = { sizeof icon, w, 1 };
+    RECT r;
     POINT p;
-    GetCursorPos(&p);
-    SetForegroundWindow(w);   // sonst schließt das Menü nicht beim Klick daneben
-    UINT id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, w, nullptr);
-    DestroyMenu(m);
+    bool on = Shell_NotifyIconGetRect(&icon, &r) == S_OK && GetCursorPos(&p) && PtInRect(&r, p);
+    SetThreadDpiAwarenessContext(before);
+    return on;
+}
+
+// Ein Klick aufs Symbol bei offenem Menü soll es nur schließen. Meist nimmt ihm schon das Drücken der Taste den Fokus,
+// und das Loslassen (unsere Meldung) käme danach als neuer Klick an: diesen einen schlucken wir.
+static ULONGLONG g_swallow_until = 0;
+static bool g_click_used = false;   // die Meldung kam noch, während das Menü offen war
+
+static void show_menu(HWND w) {
+    ULONGLONG until = g_swallow_until;
+    g_swallow_until = 0;
+    if (GetTickCount64() < until) return;
+    bool icon = on_icon(w);
+    if (ui::flyout_open(icon)) { g_click_used |= icon; return; }
+    open_uwatch();   // falls der Host inzwischen gestartet ist
+    ui::Menu m;
+    bool running = m.running = host_running();
+    m.status = running ? T(APP_NAME L" läuft", APP_NAME L" is running") : T(APP_NAME L" läuft nicht", APP_NAME L" is not running");
+    m.version = widen(APP_VERSION);
+    auto item = [](std::vector<ui::Item>& to, int id, const wchar_t* icon, const std::wstring& text) -> ui::Item& {
+        ui::Item i;
+        i.id = id;
+        i.icon = icon;
+        i.text = text;
+        to.push_back(i);
+        return to.back();
+    };
+    auto separator = [&] { item(m.items, 0, L"", L"").separator = true; };
+    auto addons = scan_addons();
+    if (addons.empty()) {
+        auto& none = item(m.items, ID_STATE, L"", T(L"Keine Add-ons installiert", L"No add-ons installed"));
+        none.enabled = false;
+        none.muted = true;
+    }
+    for (size_t i = 0; i < addons.size(); i++) {
+        std::wstring setup = setup_label(addons[i].manifest);
+        auto& row = item(m.items, setup.empty() ? ID_STATE : ID_SETUP + (int)i, addon_icon(addons[i].name), mtext(addons[i].manifest, "title", addons[i].name));
+        row.right = setup;
+        row.enabled = !setup.empty();
+        row.muted = true;
+    }
+    separator();
+    if (running && g_upd_ok && g_upd.state == "installing") item(m.items, ID_STATE, ui::sym::DOWNLOAD, T(L"Update wird installiert…", L"Installing update…")).enabled = false;
+    else if (running && g_upd_ok && g_upd.avail) item(m.items, ID_UPD_INSTALL, ui::sym::DOWNLOAD, T((L"Update auf " + widen(g_upd.latest) + L" installieren").c_str(), (L"Install update to " + widen(g_upd.latest)).c_str()));
+    item(m.items, ID_UPD_CHECK, ui::sym::UPDATE, T(L"Nach Updates suchen", L"Check for updates")).enabled = running;
+    separator();
+    item(m.items, ID_ADD, ui::sym::ADD, T(L"Add-on hinzufügen…", L"Add add-on…"));
+    item(m.items, ID_FOLDER, ui::sym::FOLDER, T(L"Add-on-Ordner öffnen", L"Open add-on folder"));
+    separator();
+    item(m.items, ID_CODE, ui::sym::COPY, T(L"Verbindungscode kopieren", L"Copy connection code"));
+    auto& yaml = item(m.items, ID_YAML, ui::sym::CODE, T(L"Für YAML", L"For YAML"));
+    item(yaml.sub, ID_TOKEN, ui::sym::COPY, T(L"Token kopieren", L"Copy token"));
+    item(yaml.sub, ID_SECRET, ui::sym::COPY, T(L"Geheimnis kopieren", L"Copy secret"));
+    item(m.items, ID_SETTINGS, ui::sym::SETTINGS, T(L"Einstellungen…", L"Settings…"));
+    separator();
+    item(m.items, running ? ID_EXIT : ID_START, ui::sym::POWER, running ? T(APP_NAME L" beenden", L"Quit " APP_NAME) : T(APP_NAME L" starten", L"Start " APP_NAME));
+    // Tests: Mausposition und Arbeitsbereich vorgeben ("x,y" oder "x,y,links,oben,rechts,unten"), nur mit --data
+    POINT at;
+    RECT work;
+    wchar_t v[80] = L"";
+    int got = 0;
+    if (data_dir_custom() && GetEnvironmentVariableW(L"POLTERGEIST_MENU_AT", v, 80))
+        got = swscanf_s(v, L"%ld,%ld,%ld,%ld,%ld,%ld", &at.x, &at.y, &work.left, &work.top, &work.right, &work.bottom);
+    bool away = false;
+    g_click_used = false;
+    UINT id = ui::flyout(w, m, dark_mode(), away, got >= 2 ? &at : nullptr, got == 6 ? &work : nullptr);
+    if (away && !g_click_used && on_icon(w)) g_swallow_until = GetTickCount64() + 1000;
     switch (id) {
     case ID_ADD: elevated(w, exe_path().c_str(), L"--add"); break;
     case ID_FOLDER: ShellExecuteW(w, L"explore", addons_dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
@@ -419,6 +483,8 @@ int run_tray(bool dev, bool open) {
         if (open) open_starts_host(dev);
         return 0;
     }
+    // Das Tray hat keine Texteingaben. Ohne diese Zeile lädt Windows beim ersten Fokus im Menü die Eingabemethoden nach (gemessen: +3,3 MB, bis das Tray endet).
+    ImmDisableIME(0);
     HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSW c = {};
     c.lpfnWndProc = proc;

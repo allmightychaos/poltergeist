@@ -11,7 +11,7 @@ using namespace ui;
 
 static const unsigned STATES[] = { NORMAL, HOVER, PRESSED, FOCUS, DISABLED };
 static const wchar_t* NAMES[] = { L"normal", L"Maus darüber", L"gedrückt", L"Fokus", L"aus" };
-static const int HALF = 560, HEIGHT = 940;   // bei 96 dpi
+static const int HALF = 560, HEIGHT = 1000;   // bei 96 dpi
 
 static void column(Canvas& cv, int x0, const Theme& t) {
     auto at = [&](int x, int y, int w, int h) { return RECT{ cv.s(x0 + x), cv.s(y), cv.s(x0 + x + w), cv.s(y + h) }; };
@@ -40,8 +40,8 @@ static void column(Canvas& cv, int x0, const Theme& t) {
     }
 
     // Menü
-    cv.shape(at(16, 332, 300, 310), cv.s(8), t.menu);
-    cv.shape(at(16, 332, 300, 310), cv.s(8), t.line, cv.s(sz::BORDER));
+    cv.shape(at(16, 332, 300, 370), cv.s(8), t.menu);
+    cv.shape(at(16, 332, 300, 370), cv.s(8), t.line, cv.s(sz::BORDER));
     cv.shape(at(32, 348, 8, 8), cv.s(4), t.dot);
     cv.text(BOLD, t.text, L"Poltergeist läuft", at(48, 342, 200, 20));
     struct Row { const wchar_t* icon; const wchar_t* text; const wchar_t* right; bool submenu, muted; unsigned state; };
@@ -56,29 +56,29 @@ static void column(Canvas& cv, int x0, const Theme& t) {
     for (const Row& row : rows) {
         MenuRow m;
         m.icon = row.icon; m.text = row.text; m.right = row.right; m.submenu = row.submenu; m.muted = row.muted;
-        paint(m, at(20, y, 292, sz::ROW - 6), row.state);
-        y += sz::ROW - 6;
+        paint(m, at(20, y, 292, sz::ROW), row.state);
+        y += sz::ROW;
     }
 
     // Karte mit Zeilen wie in den Einstellungen
     Card card;
-    paint(card, at(16, 660, 528, 105), NORMAL);
-    cv.text(ICON, t.icon, sym::HOME, at(32, 660, sz::ICON, 52), DT_CENTER);
-    cv.text(TEXT, t.text, L"Lokale IP-Adresse", at(68, 668, 300, 20));
-    cv.text(SMALL, t.grey, L"Keine URL, z. B. 192.168.1.10", at(68, 688, 300, 16));
+    paint(card, at(16, 720, 528, 105), NORMAL);
+    cv.text(ICON, t.icon, sym::HOME, at(32, 720, sz::ICON, 52), DT_CENTER);
+    cv.text(TEXT, t.text, L"Lokale IP-Adresse", at(68, 728, 300, 20));
+    cv.text(SMALL, t.grey, L"Keine URL, z. B. 192.168.1.10", at(68, 748, 300, 16));
     Field ip;
-    paint(ip, at(368, 670, 160, sz::CONTROL), NORMAL);
+    paint(ip, at(368, 730, 160, sz::CONTROL), NORMAL);
     cv.text(TEXT, t.text, L"192.168.1.10", ip.inner(cv));
-    cv.shape(at(17, 712, 526, 1), 0, t.line);
+    cv.shape(at(17, 772, 526, 1), 0, t.line);
     Switch s;
     s.label = L"Automatisch nach Updates suchen";
     s.on = true;
-    paint(s, at(68, 727, 462, 24), NORMAL);
+    paint(s, at(68, 787, 462, 24), NORMAL);
     s.label = L"Schalter mit Text und Fokus";
-    paint(s, at(16, 780, 528, 24), FOCUS);
+    paint(s, at(16, 840, 528, 24), FOCUS);
     s.label = L"Schalter mit Text, aus";
     s.on = false;
-    paint(s, at(16, 812, 528, 24), DISABLED);
+    paint(s, at(16, 872, 528, 24), DISABLED);
 }
 
 int wmain(int argc, wchar_t** argv) {

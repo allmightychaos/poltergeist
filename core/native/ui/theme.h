@@ -43,6 +43,9 @@ constexpr int BORDER = 1, RADIUS = 4, CARD_RADIUS = 6;
 constexpr int FOCUS = 1, FOCUS_GAP = 2;                      // Fokusrahmen: Strich, Abstand um den Schalter
 constexpr int PAD = 12, GAP = 12;                            // Innenrand links/rechts, Abstand Text zu Bedienteil
 constexpr int ROW = 32, CONTROL = 32;                        // Höhe: Menüzeile; Knopf, Feld, Auswahl
+constexpr int MENU_W = 300, SUB_W = 180, MENU_PAD = 4;        // Mindestbreite Menü und Untermenü, Innenrand
+constexpr int HEAD = 36, DOT = 8, DOT_GAP = 8;               // Menükopf mit Statuspunkt
+constexpr int SEPARATOR = 9, SEPARATOR_INSET = 8;            // Trennlinie: Zeilenhöhe samt Luft, Einzug
 constexpr int SWITCH_W = 40, SWITCH_H = 20, KNOB = 12, KNOB_HOVER = 14;
 constexpr int FIELD_PAD = 10, FIELD_TEXT = 20, FIELD_LINE = 2;
 constexpr int ICON = 16, CHEVRON = 16;
@@ -63,7 +66,7 @@ constexpr FontDef FONTS[FONT_COUNT] = {
 namespace sym {
 constexpr const wchar_t *UNLOCK = L"\uE785", *POWER = L"\uE7E8", *ENERGY = L"\uE945", *GAME = L"\uE7FC", *HOME = L"\uE80F",
                         *UPDATE = L"\uE895", *ADD = L"\uE710", *FOLDER = L"\uE838", *COPY = L"\uE8C8", *CODE = L"\uE943",
-                        *SETTINGS = L"\uE713", *SUBMENU = L"\uE76C", *DROPDOWN = L"\uE70D";
+                        *SETTINGS = L"\uE713", *DOWNLOAD = L"\uE896", *ADDON = L"\uEA86", *SUBMENU = L"\uE76C", *DROPDOWN = L"\uE70D";
 }
 
 }   // namespace ui

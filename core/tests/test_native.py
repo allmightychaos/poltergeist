@@ -126,6 +126,101 @@ WTS_CONSOLE_CONNECT, WTS_SESSION_LOGON, WTS_SESSION_LOGOFF, WTS_SESSION_LOCK, WT
 PBT_APMSUSPEND, PBT_APMRESUMEAUTOMATIC = 4, 0x12
 
 
+# ---------------------------------------------------------------- das selbst gezeichnete Menü (Klasse "Poltergeist.Menu")
+class GuiThreadInfo(ctypes.Structure):
+    _fields_ = [("cb", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND), ("focus", wintypes.HWND), ("capture", wintypes.HWND),
+                ("menu", wintypes.HWND), ("move", wintypes.HWND), ("caret", wintypes.HWND), ("rect", wintypes.RECT)]
+
+
+M = ctypes.WinDLL("user32", use_last_error=True)
+ENUM = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+M.EnumChildWindows.argtypes = [wintypes.HWND, ENUM, wintypes.LPARAM]
+M.EnumWindows.argtypes = [ENUM, wintypes.LPARAM]
+M.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+M.GetClassNameW.argtypes = M.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+M.IsWindowVisible.argtypes = M.IsWindowEnabled.argtypes = M.GetDlgCtrlID.argtypes = [wintypes.HWND]
+M.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+M.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+M.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(GuiThreadInfo)]
+M.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+M.GetWindowDpiAwarenessContext.argtypes = [wintypes.HWND]
+M.GetWindowDpiAwarenessContext.restype = ctypes.c_void_p
+M.GetAwarenessFromDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+VK_RETURN, VK_ESCAPE, VK_SPACE, VK_END, VK_HOME, VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN = 13, 27, 32, 35, 36, 37, 38, 39, 40
+
+
+def windows_of(pids, cls):   # nur Fenster dieser Prozesse: das echte Tray des Nutzers hat dieselben Klassen
+    found = []
+
+    @ENUM
+    def each(w, _):
+        pid, name = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
+        M.GetWindowThreadProcessId(w, ctypes.byref(pid))
+        M.GetClassNameW(w, name, 64)
+        if pid.value in pids and name.value == cls and (cls == "Poltergeist.Tray" or M.IsWindowVisible(w)):
+            found.append(w)
+        return True
+    M.EnumWindows(each, 0)
+    return found
+
+
+def window_text(w):
+    buf = ctypes.create_unicode_buffer(256)
+    M.GetWindowTextW(w, buf, 256)
+    return buf.value
+
+
+def window_rect(w):
+    M.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))   # echte Pixel
+    r = wintypes.RECT()
+    M.GetWindowRect(w, ctypes.byref(r))
+    return r
+
+
+def rows_of(menu):   # die Schaltflächen in ihrer Reihenfolge
+    found = []
+
+    @ENUM
+    def each(w, _):
+        found.append(w)
+        return True
+    M.EnumChildWindows(menu, each, 0)
+    return found
+
+
+def texts_of(menu):   # Kopf, dann die Beschriftungen; Trennlinien als ""
+    texts, bottom = [window_text(menu)] if window_text(menu) else [], None
+    for w in rows_of(menu):
+        r = window_rect(w)
+        if bottom is not None and r.top > bottom:
+            texts.append("")
+        texts.append(window_text(w))
+        bottom = r.bottom
+    return texts
+
+
+def colors_of(w):   # wie viele Farben das Steuerelement wirklich gezeichnet hat (1 = leer)
+    g = ctypes.WinDLL("gdi32")
+    M.GetWindowDC.argtypes, M.GetWindowDC.restype = [wintypes.HWND], ctypes.c_void_p
+    M.ReleaseDC.argtypes = [wintypes.HWND, ctypes.c_void_p]
+    g.GetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+    r, dc = window_rect(w), M.GetWindowDC(w)
+    found = {g.GetPixel(dc, x, y) for x in range(0, r.right - r.left) for y in range((r.bottom - r.top) // 3, (r.bottom - r.top) * 2 // 3)}
+    M.ReleaseDC(w, dc)
+    return len(found)
+
+
+def focus_of(menu):
+    info = GuiThreadInfo(cb=ctypes.sizeof(GuiThreadInfo))
+    M.GetGUIThreadInfo(M.GetWindowThreadProcessId(menu, None), ctypes.byref(info))
+    return info.focus
+
+
+def press(menu, vk):   # Taste an das Steuerelement mit dem Fokus (nur dieses Fenster, keine echte Eingabe)
+    M.PostMessageW(focus_of(menu) or menu, 0x100, vk, 1)
+    time.sleep(0.15)
+
+
 @unittest.skipUnless(EXE.exists(), "Poltergeist.exe nicht gebaut")
 class Native(unittest.TestCase):
     @classmethod
@@ -383,56 +478,16 @@ class Native(unittest.TestCase):
         tray = subprocess.Popen([str(EXE), "--tray", "--data", str(self.data)])
         self.addCleanup(tray.wait)
         self.addCleanup(tray.kill)
-        u = ctypes.WinDLL("user32", use_last_error=True)
-        W, H, L = wintypes.HWND, wintypes.HMENU, wintypes.LPARAM
-        u.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(wintypes.BOOL, W, L), L]
-        u.GetWindowThreadProcessId.argtypes = [W, ctypes.POINTER(wintypes.DWORD)]
-        u.GetClassNameW.argtypes = [W, wintypes.LPWSTR, ctypes.c_int]
-        u.IsWindowVisible.argtypes = [W]
-        u.PostMessageW.argtypes = [W, wintypes.UINT, wintypes.WPARAM, L]
-        u.SendMessageW.argtypes = [W, wintypes.UINT, wintypes.WPARAM, L]
-        u.SendMessageW.restype = L
-        u.GetMenuItemCount.argtypes = [H]
-        u.GetMenuStringW.argtypes = [H, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
-
-        def windows(cls):   # nur Fenster dieses Tray-Prozesses: das echte Tray des Nutzers hat dieselbe Klasse
-            found = []
-
-            @ctypes.WINFUNCTYPE(wintypes.BOOL, W, L)
-            def each(w, _):
-                pid, name = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
-                u.GetWindowThreadProcessId(w, ctypes.byref(pid))
-                u.GetClassNameW(w, name, 64)
-                if pid.value == tray.pid and name.value == cls and (cls != "#32768" or u.IsWindowVisible(w)):
-                    found.append(w)
-                return True
-            u.EnumWindows(each, 0)
-            return found
-
-        def menu_texts():
-            self.assertTrue(self.wait_for(lambda: windows("Poltergeist.Tray"), 10))
-            tw = windows("Poltergeist.Tray")
-            u.PostMessageW(tw[0], 0x8001, 0, 0x0205)   # WM_TRAY, WM_RBUTTONUP
-            self.assertTrue(self.wait_for(lambda: windows("#32768"), 10))
-            popup = windows("#32768")
-            hmenu = H(u.SendMessageW(popup[0], 0x01E1, 0, 0))   # MN_GETHMENU
-            texts = []
-            for i in range(u.GetMenuItemCount(hmenu)):
-                buf = ctypes.create_unicode_buffer(256)
-                u.GetMenuStringW(hmenu, i, buf, 256, 0x400)   # MF_BYPOSITION
-                texts.append(buf.value)
-            u.PostMessageW(tw[0], 0x001F, 0, 0)   # WM_CANCELMODE schließt das Menü
-            self.assertTrue(self.wait_for(lambda: not windows("#32768"), 10))
-            return texts
+        menu_texts = lambda: self.menu_texts_of_tray({tray.pid})
 
         texts = menu_texts()
         self.assertEqual(texts.index("Verbindungscode kopieren") + 1, texts.index("Für YAML"))   # Code zuerst, dann das Untermenü
         self.assertNotIn("Token kopieren", texts)   # nur noch im Untermenü
-        self.assertIn("   Sperre: Hinterlegen…", texts)
+        self.assertIn("Sperre: Hinterlegen…", texts)
         pin.write_bytes(b"x")
-        self.assertIn("   Sperre: Ändern…", menu_texts())
+        self.assertIn("Sperre: Ändern…", menu_texts())
         pin.unlink()
-        self.assertIn("   Sperre: Hinterlegen…", menu_texts())
+        self.assertIn("Sperre: Hinterlegen…", menu_texts())
 
         texts = menu_texts()   # der Test-Host läuft
         self.assertNotIn("Symbol ausblenden", texts)
@@ -479,55 +534,157 @@ class Native(unittest.TestCase):
         self.write_addon(self.addons / "alt", {**MANIFEST, "title": "Alt", "setup": "Einrichten\u2026"})   # von vor 0.6: kein _en
         self.tray_en()
         texts = self.menu_texts_of_tray()
-        self.assertEqual(texts, ["Poltergeist is running", "   Alt: Einrichten\u2026", "   fake", "   Lock: Set it\u2026", "", "Check for updates", "", "Add add-on\u2026", "Open add-on folder", "",
+        self.assertEqual(texts, ["Poltergeist is running", "Alt: Einrichten\u2026", "fake", "Lock: Set it\u2026", "", "Check for updates", "", "Add add-on\u2026", "Open add-on folder", "",
                                  "Copy connection code", "For YAML", "Settings\u2026", "", "Quit Poltergeist"])
         pin.write_bytes(b"x")
-        self.assertIn("   Lock: Change it\u2026", self.menu_texts_of_tray())
+        self.assertIn("Lock: Change it\u2026", self.menu_texts_of_tray())
         self.stop()
         if self.wait_for(lambda: not host_mutex()):   # der Test-Host ist weg: nur wenn kein echter Host läuft
             texts = self.menu_texts_of_tray()
             self.assertEqual((texts[0], texts[-1]), ("Poltergeist is not running", "Start Poltergeist"))
 
-    def menu_texts_of_tray(self):   # Menü des (einzigen) Tray-Prozesses dieses Tests: die Beschriftungen, Trennlinien als ""
-        u = ctypes.WinDLL("user32", use_last_error=True)
-        W, H, L = wintypes.HWND, wintypes.HMENU, wintypes.LPARAM
-        u.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(wintypes.BOOL, W, L), L]
-        u.GetClassNameW.argtypes = [W, wintypes.LPWSTR, ctypes.c_int]
-        u.IsWindowVisible.argtypes = [W]
-        u.GetWindowThreadProcessId.argtypes = [W, ctypes.POINTER(wintypes.DWORD)]
-        u.PostMessageW.argtypes = [W, wintypes.UINT, wintypes.WPARAM, L]
-        u.SendMessageW.argtypes = [W, wintypes.UINT, wintypes.WPARAM, L]
-        u.SendMessageW.restype = L
-        u.GetMenuItemCount.argtypes = [H]
-        u.GetMenuStringW.argtypes = [H, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
+    def open_menu(self, pids):
+        self.assertTrue(self.wait_for(lambda: windows_of(pids, "Poltergeist.Tray"), 10))
+        M.PostMessageW(windows_of(pids, "Poltergeist.Tray")[0], 0x8001, 0, 0x0205)   # WM_TRAY, WM_RBUTTONUP
+        self.assertTrue(self.wait_for(lambda: windows_of(pids, "Poltergeist.Menu"), 10), self.tray_log())
+        time.sleep(0.2)
+        return windows_of(pids, "Poltergeist.Menu")[0]
 
-        def windows(cls):
-            found = []
+    def close_menu(self, pids):
+        for w in windows_of(pids, "Poltergeist.Menu")[:1]:
+            M.PostMessageW(w, 0x10, 0, 0)   # WM_CLOSE (ein Untermenü schließt mit)
+        self.gone(pids)
 
-            @ctypes.WINFUNCTYPE(wintypes.BOOL, W, L)
-            def each(w, _):
-                pid, name = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
-                u.GetWindowThreadProcessId(w, ctypes.byref(pid))
-                u.GetClassNameW(w, name, 64)
-                if pid.value in pids and name.value == cls and (cls != "#32768" or u.IsWindowVisible(w)):
-                    found.append(w)
-                return True
-            u.EnumWindows(each, 0)
-            return found
-        pids = self.tray_pids()
-        self.assertTrue(self.wait_for(lambda: windows("Poltergeist.Tray"), 10))
-        tw = windows("Poltergeist.Tray")
-        u.PostMessageW(tw[0], 0x8001, 0, 0x0205)   # WM_TRAY, WM_RBUTTONUP
-        self.assertTrue(self.wait_for(lambda: windows("#32768"), 10))
-        hmenu = H(u.SendMessageW(windows("#32768")[0], 0x01E1, 0, 0))   # MN_GETHMENU
-        texts = []
-        for i in range(u.GetMenuItemCount(hmenu)):
-            buf = ctypes.create_unicode_buffer(256)
-            u.GetMenuStringW(hmenu, i, buf, 256, 0x400)
-            texts.append(buf.value)
-        u.PostMessageW(tw[0], 0x001F, 0, 0)   # WM_CANCELMODE schließt das Menü
-        self.assertTrue(self.wait_for(lambda: not windows("#32768"), 10))
+    def gone(self, pids, count=0):
+        self.assertTrue(self.wait_for(lambda: len(windows_of(pids, "Poltergeist.Menu")) == count, 5), len(windows_of(pids, "Poltergeist.Menu")))
+
+    def menu_texts_of_tray(self, pids=None):   # ohne pids: das (einzige) Tray dieses Tests
+        pids = pids or self.tray_pids()
+        texts = texts_of(self.open_menu(pids))
+        self.close_menu(pids)
         return texts
+
+    def tray(self, **env):
+        tray = subprocess.Popen([str(EXE), "--tray", "--data", str(self.data)], env={**os.environ, **env})
+        self.addCleanup(tray.wait)
+        self.addCleanup(tray.kill)
+        return tray
+
+    def test_menue_tastatur_untermenue_und_beenden(self):
+        self.write_addon(self.addons / "sperre", {**MANIFEST, "title": "Sperre", "setup": "Ändern…"})
+        tray = self.tray()
+        pids = {tray.pid}
+        menu = self.open_menu(pids)
+        rows = rows_of(menu)
+        text = dict(zip(rows, map(window_text, rows)))
+        # Zustände und Zuordnung Zeile -> Befehl (die Befehle selbst brauchen Adminrechte oder öffnen den Explorer: hier nicht ausgeführt)
+        self.assertEqual([(text[w], M.GetDlgCtrlID(w), bool(M.IsWindowEnabled(w))) for w in rows], [
+            ("fake", 1, False), ("Sperre: Ändern…", 101, True), ("Nach Updates suchen", 11, True), ("Add-on hinzufügen…", 2, True),
+            ("Add-on-Ordner öffnen", 3, True), ("Verbindungscode kopieren", 4, True), ("Für YAML", 12, True), ("Einstellungen…", 7, True),
+            ("Poltergeist beenden", 8, True)])
+        self.assertEqual(M.GetAwarenessFromDpiAwarenessContext(M.GetWindowDpiAwarenessContext(menu)), 2)   # je Bildschirm
+        M.PostMessageW(windows_of(pids, "Poltergeist.Tray")[0], 0x8001, 0, 0x0202)   # zweiter Klick aufs Symbol
+        time.sleep(0.5)
+        self.assertEqual(len(windows_of(pids, "Poltergeist.Menu")), 1)
+
+        self.assertTrue(self.wait_for(lambda: all(colors_of(w) > 2 for w in rows), 5), [(text[w], colors_of(w)) for w in rows])   # Zeilen sind gezeichnet
+        now = lambda: text.get(focus_of(menu))
+        self.assertIsNone(now())   # beim Öffnen ist nichts gewählt
+        for vk, want in ((VK_DOWN, "Sperre: Ändern…"), (VK_DOWN, "Nach Updates suchen"), (VK_UP, "Sperre: Ändern…"), (VK_UP, "Poltergeist beenden"),
+                         (VK_DOWN, "Sperre: Ändern…"), (VK_END, "Poltergeist beenden"), (VK_HOME, "Sperre: Ändern…"), (VK_END, "Poltergeist beenden"),
+                         (VK_UP, "Einstellungen…"), (VK_UP, "Für YAML")):
+            press(menu, vk)
+            self.assertEqual(now(), want, vk)
+
+        for key, back in ((VK_RIGHT, VK_LEFT), (VK_RETURN, VK_ESCAPE), (VK_SPACE, VK_LEFT)):
+            press(menu, key)
+            self.gone(pids, 2)
+            sub = [w for w in windows_of(pids, "Poltergeist.Menu") if w != menu][0]
+            self.assertEqual(texts_of(sub), ["Token kopieren", "Geheimnis kopieren"])
+            self.assertEqual([M.GetDlgCtrlID(w) for w in rows_of(sub)], [5, 6])
+            self.assertEqual(focus_of(menu), rows_of(sub)[0])
+            press(menu, VK_DOWN)
+            self.assertEqual(focus_of(menu), rows_of(sub)[1])
+            press(menu, back)
+            self.gone(pids, 1)
+            self.assertEqual(now(), "Für YAML")
+
+        press(menu, VK_ESCAPE)
+        self.gone(pids)
+        menu = self.open_menu(pids)
+        M.PostMessageW(menu, 0x06, 0, 0)   # WM_ACTIVATE inaktiv: Klick daneben
+        self.gone(pids)
+
+        menu = self.open_menu(pids)   # Enter auf "Beenden": Rückfrage, "Nein" lässt alles stehen
+        press(menu, VK_END)
+        press(menu, VK_RETURN)
+        self.gone(pids)
+        self.assertTrue(self.wait_for(lambda: windows_of(pids, "#32770"), 5))
+        M.PostMessageW(windows_of(pids, "#32770")[0], 0x111, 7, 0)   # IDNO
+        self.assertTrue(self.wait_for(lambda: not windows_of(pids, "#32770"), 5))
+        self.assertIsNone(tray.poll())
+
+    def test_menue_klick_aufs_symbol_schliesst_nur(self):
+        tray = self.tray(POLTERGEIST_ON_ICON="1")   # der Mauszeiger "steht auf dem Symbol"
+        pids = {tray.pid}
+
+        def click():
+            M.PostMessageW(windows_of(pids, "Poltergeist.Tray")[0], 0x8001, 0, 0x0202)
+            time.sleep(0.5)
+
+        self.open_menu(pids)
+        click()   # Meldung bei offenem Menü: nur schließen
+        self.gone(pids)
+        menu = self.open_menu(pids)   # der nächste Klick öffnet wieder
+        M.PostMessageW(menu, 0x06, 0, 0)   # Drücken auf dem Symbol: Fokusverlust
+        self.gone(pids)
+        click()   # das Loslassen desselben Klicks
+        self.gone(pids)
+        menu = self.open_menu(pids)
+        press(menu, VK_ESCAPE)   # per Tastatur geschlossen: nichts wird geschluckt
+        self.gone(pids)
+        self.open_menu(pids)
+        self.close_menu(pids)
+
+    def test_menue_zeigt_die_update_zustaende(self):
+        public = self.data / "public"
+        public.mkdir(exist_ok=True)
+        for state, available, want, enabled in (("idle", True, "Update auf 9.9.9 installieren", True), ("installing", True, "Update wird installiert…", False)):
+            (public / "update.json").write_text(json.dumps({"available": available, "latest": "9.9.9", "installed": APP_VERSION, "state": state}))
+            tray = self.tray()
+            menu = self.open_menu({tray.pid})
+            row = {window_text(w): w for w in rows_of(menu)}
+            self.assertIn(want, row, list(row))
+            self.assertEqual(bool(M.IsWindowEnabled(row[want])), enabled)
+            self.close_menu({tray.pid})
+            tray.kill()
+            tray.wait()
+
+    def test_menue_bleibt_im_arbeitsbereich(self):
+        M.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+        w, h = M.GetSystemMetrics(0), M.GetSystemMetrics(1)
+        for name, at, work in (("mitte", (100, 50), (0, 0, w, h)), ("unten", (w - 10, h - 5), (0, 0, w, h - 48)), ("oben", (w - 10, 5), (0, 48, w, h)),
+                               ("links", (5, h // 2), (62, 0, w, h)), ("rechts", (w - 5, h // 2), (0, 0, w - 62, h)), ("niedrig", (w - 10, h - 5), (0, 0, w, 300))):
+            with self.subTest(name):
+                tray = self.tray(POLTERGEIST_MENU_AT=",".join(map(str, at + work)))
+                pids = {tray.pid}
+                menu = self.open_menu(pids)
+                inside = lambda r: self.assertTrue(work[0] <= r.left and work[1] <= r.top and r.right <= work[2] and r.bottom <= work[3],
+                                                   (name, r.left, r.top, r.right, r.bottom))
+                r = window_rect(menu)
+                inside(r)
+                if name == "mitte":
+                    self.assertEqual((r.left, r.top), at)   # am Mauszeiger
+                press(menu, VK_END)
+                for _ in range(2):
+                    press(menu, VK_UP)
+                inside(window_rect(focus_of(menu)))   # auch wenn das Menü höher als der Bereich ist (dann wird geschoben)
+                press(menu, VK_RIGHT)
+                self.gone(pids, 2)
+                inside(window_rect([s for s in windows_of(pids, "Poltergeist.Menu") if s != menu][0]))
+                self.close_menu(pids)
+                tray.kill()
+                tray.wait()
 
     def tray_pids(self):   # nur Tray-Prozesse mit dem Datenordner dieses Tests (das echte Tray des Nutzers bleibt außen vor)
         out = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='Poltergeist.exe'\" | "
