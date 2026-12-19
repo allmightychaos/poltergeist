@@ -4,6 +4,12 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.7.9 – 2026-12-19
+
+- Installationsfenster und PIN-Fenster (Add-on Entsperren) sind im Windows-11-Stil neu gezeichnet: hell und dunkel nach der Windows-Einstellung samt dunkler Titelleiste, hoher Kontrast mit den Systemfarben, Knopfleiste unten. Felder, Prüfungen, Installation und das Speichern der PIN sind unverändert.
+- Das Installationsfenster richtet seine Höhe nach dem Text; längere Meldungen werden dadurch nicht mehr abgeschnitten.
+- Version 0.7.9.
+
 ## 0.7.8 – 2026-12-19
 
 - Menü: Zeilen in der Größe der Windows-11-Menüs (Hervorhebung 40 px, Abstand 4 px); das Menü ist dadurch höher.
