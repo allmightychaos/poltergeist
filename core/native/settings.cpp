@@ -239,6 +239,22 @@ static LRESULT CALLBACK combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PT
     }
     return DefSubclassProc(h, m, wp, lp);
 }
+// Die Ausklappliste rahmt Windows in der Systemfarbe (blau): Rahmen in der Linienfarbe darübermalen
+static LRESULT CALLBACK list_proc(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (m == WM_NCDESTROY) RemoveWindowSubclass(h, list_proc, 0);
+    LRESULT res = DefSubclassProc(h, m, wp, lp);
+    if (m == WM_NCPAINT || m == WM_PRINT) {   // WM_PRINT: beim Aufklappen mit Animation
+        HDC dc = m == WM_PRINT ? (HDC)wp : GetWindowDC(h);
+        RECT r;
+        GetWindowRect(h, &r);
+        OffsetRect(&r, -r.left, -r.top);
+        HBRUSH b = CreateSolidBrush(rgb(g_t.line));
+        FrameRect(dc, &r, b);
+        DeleteObject(b);
+        if (m != WM_PRINT) ReleaseDC(h, dc);
+    }
+    return res;
+}
 static void draw_choice_item(const DRAWITEMSTRUCT& d) {
     int w = d.rcItem.right - d.rcItem.left, h = d.rcItem.bottom - d.rcItem.top;
     ui::Canvas cv(w, h, g_dpi);
@@ -349,7 +365,7 @@ static int build(const std::vector<Addon>& addons, const Json& cfg) {
     heading(L"Home Assistant");
     card_begin();
     {
-        const std::wstring name = T(L"Lokale IP-Adresse", L"Local IP address"), hint = T(L"Keine URL, z. B. 192.168.1.10", L"Not a URL, e.g. 192.168.1.10");
+        const std::wstring name = T(L"Lokale IP-Adresse", L"Local IP address"), hint = ip_cue();
         int fx = TR - S(sz::IP_W), w = fx - S(sz::GAP) - TX;
         int nh = text_h(TEXT, name, w), hh = text_h(SMALL, hint, w);
         int h = min_row(nh + hh), top = row(h, sym::HOME), ty = top + (h - nh - hh) / 2;
@@ -384,6 +400,8 @@ static int build(const std::vector<Addon>& addons, const Json& cfg) {
         GetWindowRect(g_upd_every, &wr);
         SetWindowPos(g_upd_every, nullptr, TX - F, top + (h - (wr.bottom - wr.top)) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         SetWindowSubclass(g_upd_every, combo_proc, 0, 0);
+        COMBOBOXINFO ci = { sizeof ci };
+        if (GetComboBoxInfo(g_upd_every, &ci)) SetWindowSubclass(ci.hwndList, list_proc, 0, 0);
         EnableWindow(g_upd_every, g_upd_first != "off");
         label(last, SMALL, R_GREY, cx, top + (h - lh) / 2, w, lh, ID_UPD_LAST);
     }

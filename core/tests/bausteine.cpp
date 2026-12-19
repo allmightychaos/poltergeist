@@ -65,7 +65,7 @@ static void column(Canvas& cv, int x0, const Theme& t) {
     paint(card, at(16, 720, 528, 105), NORMAL);
     cv.text(ICON, t.icon, sym::HOME, at(32, 720, sz::ICON, 52), DT_CENTER);
     cv.text(TEXT, t.text, L"Lokale IP-Adresse", at(68, 728, 300, 20));
-    cv.text(SMALL, t.grey, L"Keine URL, z. B. 192.168.1.10", at(68, 748, 300, 16));
+    cv.text(SMALL, t.grey, L"z. B. 192.168.1.10", at(68, 748, 300, 16));
     Field ip;
     paint(ip, at(368, 730, 160, sz::CONTROL), NORMAL);
     cv.text(TEXT, t.text, L"192.168.1.10", ip.inner(cv));

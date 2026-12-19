@@ -19,13 +19,13 @@ inline HWND add(HWND w, const wchar_t* cls, const wchar_t* text, DWORD style, in
 }
 
 // Eingabe der HA-Adresse: in Setup und Einstellungen gleich
-inline const wchar_t* ip_label() { return T(L"Lokale IP-Adresse von Home Assistant (keine URL):", L"Local IP address of Home Assistant (not a URL):"); }
+inline const wchar_t* ip_label() { return T(L"Lokale IP-Adresse von Home Assistant:", L"Local IP address of Home Assistant:"); }
 inline const wchar_t* ip_cue() { return T(L"z. B. 192.168.1.10", L"e.g. 192.168.1.10"); }
 inline const wchar_t* ip_error() {
     return T(L"Bitte die lokale IP-Adresse von Home Assistant eingeben, zum Beispiel 192.168.1.10.\n\n"
-             L"Keine URL: Nur dieses Gerät im Heimnetz darf danach Befehle an den PC schicken.",
+             L"Nur dieses Gerät im Heimnetz darf danach Befehle an den PC schicken.",
              L"Please enter the local IP address of Home Assistant, for example 192.168.1.10.\n\n"
-             L"Not a URL: Only this device on your home network will be allowed to send commands to the PC.");
+             L"Only this device on your home network will be allowed to send commands to the PC.");
 }
 
 // Symbol eines Add-ons nach seinem Ordnernamen (nur Zierde; unbekannte bekommen ein allgemeines)

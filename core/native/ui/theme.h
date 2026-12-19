@@ -43,6 +43,7 @@ constexpr int BORDER = 1, RADIUS = 4, CARD_RADIUS = 6;
 constexpr int FOCUS = 1, FOCUS_GAP = 2;                      // Fokusrahmen: Strich, Abstand um den Schalter
 constexpr int PAD = 12, GAP = 12;                            // Innenrand links/rechts, Abstand Text zu Bedienteil
 constexpr int ROW = 32, CONTROL = 32;                        // Höhe: Menüzeile; Knopf, Feld, Auswahl
+constexpr int ROW_EDGE = 1;                                  // Menüzeile: Luft über und unter der Hervorhebung
 constexpr int MENU_W = 300, SUB_W = 180, MENU_PAD = 4;        // Mindestbreite Menü und Untermenü, Innenrand
 constexpr int HEAD = 36, DOT = 8, DOT_GAP = 8;               // Menükopf mit Statuspunkt
 constexpr int SEPARATOR = 9, SEPARATOR_INSET = 8;            // Trennlinie: Zeilenhöhe samt Luft, Einzug

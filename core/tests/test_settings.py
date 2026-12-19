@@ -775,7 +775,7 @@ class Settings(unittest.TestCase):
         p, w = self.launch(lang="en")
         c, texts = children(w), [text(h) for h in self.statics(w)]
         self.assertEqual(text(w), "Poltergeist Settings")
-        for t in ("Settings", "Home Assistant", "Local IP address", "Not a URL, e.g. 192.168.1.10", "Updates", "Add-ons"):
+        for t in ("Settings", "Home Assistant", "Local IP address", "e.g. 192.168.1.10", "Updates", "Add-ons"):
             self.assertIn(t, texts)
         self.assertEqual((text(c[OPEN]), text(c[IDOK]), text(c[IDCANCEL])), ("Open file", "Save", "Cancel"))
         self.assertEqual(text(c[box(0)]), "First")
@@ -857,7 +857,7 @@ class Settings(unittest.TestCase):
         texts = [text(h) for h in self.statics(w)]
         self.assertEqual(text(w), "Poltergeist Setup")
         self.assertEqual(texts[:2], ["Install Poltergeist", "Home Assistant will then be able to send commands to this PC. What the PC can do depends on the add-ons you install."])
-        self.assertIn("Local IP address of Home Assistant (not a URL):", texts)
+        self.assertIn("Local IP address of Home Assistant:", texts)
         self.assertEqual((text(children(w)[IDOK]), text(children(w)[IDCANCEL])), ("Install", "Cancel"))
         p.kill()
         p, w = self.setup_window("en", "aktualisieren")
