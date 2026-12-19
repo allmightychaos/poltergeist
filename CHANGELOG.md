@@ -4,6 +4,13 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.7.6 – 2026-12-19
+
+- Das Einstellungsfenster ist neu gezeichnet (Windows-11-Stil, hell und dunkel nach der Windows-Einstellung samt dunkler Titelleiste, hoher Kontrast mit den Systemfarben): je Abschnitt und Add-on eine Karte, Schalter mit "An"/"Aus" statt Häkchen, Unteroptionen eingerückt, Knopfleiste unten. Felder, Prüfung und Speichern sind unverändert; Eingabefelder bleiben echte Windows-Felder, Schalter und Knöpfe echte Steuerelemente (Tastatur, Vorlesen). Das Fenster folgt einem Wechsel hell/dunkel ohne Neustart.
+- Die HA-Adresse hat jetzt die Beschriftung "Lokale IP-Adresse" mit dem Hinweis "Keine URL, z. B. 192.168.1.10" darunter.
+- Bausteine: Knopf und Auswahl lassen außen Platz für den Fokusrahmen (wie das Menü), Schalter mit "An"/"Aus" und mehrzeiligem Text, Fokusrahmen am Schalter in Pillenform. Hell/dunkel-Erkennung und Add-on-Symbole liegen jetzt in `ui.h` (vorher im Tray).
+- Version 0.7.6.
+
 ## 0.7.5 – 2026-12-19
 
 - Weniger Speicher: Poltergeist nutzt den Segment-Heap von Windows (`core/native/app.manifest`). Gemessen rund 0,8 MB private Bytes weniger im Host und 0,9–1,1 MB im Tray; der private Working Set bleibt fast gleich.
