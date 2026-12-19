@@ -4,6 +4,10 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.7.3 – 2026-12-19
+
+- Grundlage der neuen Oberfläche im Windows-11-Stil: Plan mit Messungen (`docs/DESIGN.md`), Entwürfe (`docs/design/`), eigene Bausteine mit eigenem Zeichner nur über GDI (`core/native/ui/`), Bildprüfung `core/tests/bausteine.cpp`. Der Update-Schalter im Einstellungsfenster benutzt sie.
+
 ## 0.7.2 – 2026-12-19
 
 - Die automatische Suche nach Updates lässt sich im Einstellungsfenster einstellen (Abschnitt "Updates"): Schalter an/aus, "Täglich" oder "Wöchentlich", dazu der Zeitpunkt der letzten Suche. Config-Schlüssel `update_check`: `daily` (Standard), `weekly`, `off`. Suchen von Hand und Installieren auf Klick gehen immer.
