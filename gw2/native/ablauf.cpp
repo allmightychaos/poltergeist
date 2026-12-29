@@ -4,6 +4,7 @@
 
 static const double POLL = 1.0, SETTLE = 1.5;
 static const int LOGIN_WAIT = 20;   // Sekunden Wartezeit nach einem Klick auf "Anmelden", bevor erneut geklickt/aufgegeben wird
+static const int GONE_START = 10;   // so oft in Folge (rund 10 s) muss der Launcher vor dem Anmelden fehlen: nach einem eigenen Update startet er sich neu
 
 static std::string fmt2(double v) {
     char b[32];
@@ -74,9 +75,19 @@ std::string Flow::run() {
     // legen sich andere Programme darüber (steht es schon vorn, tut focus_gw2 nichts).
     double deadline = sys.now() + cfg.login_timeout;
     int stage = 0;   // 1 = Anmelden geklickt, 2 = Spielen schon da
+    int gone = 0;
     bool shown = false;
     Point mouse = sys.cursor();
     while (sys.now() < deadline) {
+        if (!sys.gw2_running()) {
+            if (++gone >= GONE_START) {
+                sys.log("Launcher wurde geschlossen -> Abbruch");
+                return "closed";
+            }
+            sys.sleep(POLL);
+            continue;
+        }
+        gone = 0;
         if (!shown || !user_active(mouse)) shown = focus_gw2() || shown;
         sys.sleep(0.3);
         Scan r = sys.scan();

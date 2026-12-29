@@ -195,6 +195,18 @@ static std::map<std::string, std::function<void()>> tests = {
         f.alive_seq = { true, false, false };
         CHECK(run(f) == "closed");
     } },
+    { "launcher_vor_dem_anmelden_geschlossen_ist_beendet", [] {
+        Fake f;
+        f.scans = { { NONE, NONE } };
+        f.closed_after = 8;
+        CHECK(run(f, 120) == "closed"); CHECK(f.clicks.empty()); CHECK(f.clock < 25);
+    } },
+    { "launcher_startet_sich_nach_eigenem_update_neu", [] {   // kurz weg ist noch nicht beendet
+        Fake f;
+        f.scans = { { NONE, NONE }, { NONE, PLAY } };
+        f.alive_seq = { true, false, false, false, false, true };
+        CHECK(run(f, 120) == "ok"); CHECK(f.clicks == PLAY_ONLY);
+    } },
     { "fokus_schon_im_vordergrund_kein_alt_tipp", [] {
         Fake f;
         Settings c;
