@@ -4,6 +4,11 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.8.2 – 2026-12-29
+
+- Home Assistant erfährt auch sofort, wenn du ein angezeigtes Programm selbst am PC startest (z. B. das Spiel beim Add-on `gw2`), sobald sein Fenster in den Vordergrund kommt. Bisher fiel das erst bei der nächsten Abfrage auf, bis zu 60 s später.
+- Version 0.8.2.
+
 ## 0.8.1 – 2026-12-29
 
 - Home Assistant erfährt sofort, wenn ein angezeigtes Programm endet (z. B. "Spiel läuft" beim Add-on `gw2`). Bisher fiel das erst bei der nächsten Abfrage auf, bis zu 60 s später.
