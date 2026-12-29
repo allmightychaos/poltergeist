@@ -1,0 +1,86 @@
+# Baut die Release-Dateien. Bei einem Tag im oeffentlichen Repo entsteht daraus ein Entwurf des Releases.
+# Signiert und veroeffentlicht wird von Hand: der private Update-Schluessel liegt nie bei GitHub.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022   # Visual Studio 2022; windows-latest hat inzwischen VS 2026
+    env:
+      PYTHON_VERSION: '3.14.3'
+      PY_PYTHON: '3.14'     # damit "py" in gw2/build-addon.ps1 das Python von setup-python nimmt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tag gegen APP_VERSION pruefen
+        if: github.ref_type == 'tag'
+        shell: powershell
+        run: |
+          if ((Get-Content core\native\version.h -Raw) -notmatch '#define APP_VERSION "([^"]+)"') { throw "APP_VERSION in version.h nicht gefunden" }
+          if ($env:GITHUB_REF_NAME -cne "v$($Matches[1])") { throw "Tag $env:GITHUB_REF_NAME passt nicht zu APP_VERSION $($Matches[1])" }
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          architecture: x64
+
+      - name: Python-Pakete fuer gw2
+        shell: powershell
+        run: |
+          $v = py -c "import platform; print(platform.python_version())"
+          if ($v -ne $env:PYTHON_VERSION) { throw "py startet Python $v statt $env:PYTHON_VERSION" }
+          py -m pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.8 opencv-python-headless==5.0.0.93 numpy==2.5.2 pillow==12.3.0
+
+      - name: Bauen und Dateien sammeln
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $repo = $env:GITHUB_WORKSPACE
+          $build = "$env:USERPROFILE\poltergeist-build"   # Standardordner der Build-Skripte
+          & "$repo\core\build-native.ps1"
+          foreach ($a in "unlock", "power", "powerplan", "gw2") { & "$repo\$a\build-addon.ps1" }
+          $out = New-Item -ItemType Directory "$repo\release"
+          Copy-Item "$build\native\Poltergeist.exe" "$out\Poltergeist-Setup.exe"
+          foreach ($a in "unlock", "power", "powerplan", "gw2") { Copy-Item "$build\addons\$a.zip" $out }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    if: github.ref_type == 'tag' && github.repository == 'allmightychaos/poltergeist'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Release als Entwurf anlegen
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GitHub erlaubt mehrere Entwuerfe zum selben Tag, darum selbst pruefen (die Liste enthaelt auch Entwuerfe)
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name')
+          if grep -qxF -- "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo "::error::Zu $GITHUB_REF_NAME gibt es schon ein Release, es wird nicht angefasst."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --latest=false --verify-tag \
+            --title "Poltergeist ${GITHUB_REF_NAME#v}" --notes "" \
+            release/Poltergeist-Setup.exe release/unlock.zip release/power.zip release/powerplan.zip release/gw2.zip
