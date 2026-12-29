@@ -4,6 +4,15 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.8.1 – 2026-12-29
+
+- Home Assistant erfährt sofort, wenn ein angezeigtes Programm endet (z. B. "Spiel läuft" beim Add-on `gw2`). Bisher fiel das erst bei der nächsten Abfrage auf, bis zu 60 s später.
+- Add-on `gw2` ist jetzt in C++ statt Python: Die Zip ist 0,16 statt 72 MB groß, die Suche auf dem Bildschirm rund sechsmal so schnell. Ablauf und Einstellungen sind gleich.
+- Add-on `gw2` erkennt den deutschen und den englischen Launcher, unabhängig vom Hintergrund des Launcher-Themes.
+- Add-on `gw2`: Wird der Launcher vor dem Anmelden geschlossen, endet die Aktion nach rund 10 s. Bisher suchte sie bis zu 120 s weiter, und Home Assistant meldete solange "Die Aktion läuft schon."
+- Release-Dateien baut jetzt GitHub Actions; signiert wird weiter lokal.
+- Version 0.8.1.
+
 ## 0.8.0 – 2026-12-19
 
 - **Neue Oberfläche im Windows-11-Stil**, hell und dunkel: Tray-Menü, Einstellungen, Installationsfenster und PIN-Fenster.
