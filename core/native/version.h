@@ -1,6 +1,6 @@
 // Die Version steht nur hier (app.rc und setup.cpp lesen sie von hier).
 // APP_VERSION darf nur ein Test beim Bauen ueberschreiben (build-native.ps1 -TestVersion), nie ein Release.
 #ifndef APP_VERSION
-#define APP_VERSION "0.8.2"
+#define APP_VERSION "0.9.0"
 #endif
-#define APP_VERSION_NUM 0,8,2,0
+#define APP_VERSION_NUM 0,9,0,0
