@@ -13,12 +13,14 @@ from pathlib import Path
 DEFAULTS = {
     "enabled": True,
     "gw2_exe": r"C:\Program Files\Guild Wars 2\Gw2-64.exe",
-    "images_dir": "images",   # anmelden-gw2.jpg, spielen-gw2.jpg
+    "images_dir": "images",   # Vorlagen je Knopf und Sprache, Namen siehe TEMPLATES (.png oder .jpg)
     "threshold": 0.80,        # Match-Schwelle (0..1); echter Treffer ~1.00, ohne Launcher <= 0.66
     "login_timeout": 120,     # Sekunden, bis "Anmelden" oder "Spielen" erscheint (Updates!)
     "play_timeout": 180,      # Sekunden, bis "Spielen" nach dem Login erscheint
 }
 SCALES = (0.8, 0.9, 1.0, 1.1, 1.25, 1.5)   # deckt Windows-Skalierung/Launcher-Größe ab
+# Deutsch und Englisch, die beste Vorlage zählt. Nur das Innere des Knopfs, ohne Hintergrund (der wechselt mit dem Launcher-Theme).
+TEMPLATES = {"login": ("anmelden-gw2", "login-gw2-en"), "play": ("spielen-gw2", "play-gw2-en")}
 POLL = 1.0
 SETTLE = 1.5
 LOGIN_WAIT = 20   # Sekunden Wartezeit nach einem Klick auf "Anmelden", bevor erneut geklickt/aufgegeben wird
@@ -165,7 +167,7 @@ def scan(user32, templates):
     screen, ox, oy = screenshot(user32)
     out = {}
     for name, tpl in templates.items():
-        score, pos = find(screen, tpl)
+        score, pos = max((find(screen, t) for t in tpl), key=lambda m: m[0])
         out[name] = (score, None if pos is None else (pos[0] + ox, pos[1] + oy))
     return out
 
@@ -200,8 +202,15 @@ def _now():
 
 
 def _templates(cfg):
+    """Je Knopf alle vorhandenen Vorlagen. .png geht vor .jpg; eine Sprache darf fehlen, ein ganzer Knopf nicht."""
     d = Path(cfg["images_dir"])
-    return {"login": load_template(d / "anmelden-gw2.jpg"), "play": load_template(d / "spielen-gw2.jpg")}
+    out = {}
+    for button, names in TEMPLATES.items():
+        paths = [next((p for p in (d / f"{n}.png", d / f"{n}.jpg") if p.exists()), None) for n in names]
+        out[button] = [load_template(p) for p in paths if p]
+        if not out[button]:
+            raise FileNotFoundError(d / f"{names[0]}.png")
+    return out
 
 
 def run_sequence(cfg, log):

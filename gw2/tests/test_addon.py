@@ -1,5 +1,6 @@
 """Tests des gw2-Add-ons: Template-Matching auf Bilddateien und Add-on-Form. Läuft ohne Spiel.
 Aufruf (im Ordner gw2/):  py -m unittest discover -s tests"""
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,7 +14,7 @@ IMAGES = Path(__file__).resolve().parents[1] / "images"
 
 class Matching(unittest.TestCase):
     def setUp(self):
-        self.tpl = g.load_template(IMAGES / "anmelden-gw2.jpg")
+        self.tpl = g.load_template(IMAGES / "anmelden-gw2.png")
         rng = np.random.default_rng(1)
         self.screen = rng.integers(0, 255, (900, 1600), dtype=np.uint8)
 
@@ -30,11 +31,49 @@ class Matching(unittest.TestCase):
         self.assertLess(score, g.DEFAULTS["threshold"])
 
     def test_zwei_buttons_nicht_verwechselt(self):
-        play = g.load_template(IMAGES / "spielen-gw2.jpg")
+        play = g.load_template(IMAGES / "spielen-gw2.png")
         h, w = play.shape
         self.screen[100:100 + h, 100:100 + w] = play
         score, _ = g.find(self.screen, self.tpl)
         self.assertLess(score, g.DEFAULTS["threshold"])
+
+
+class Vorlagen(unittest.TestCase):
+    """Deutsch und Englisch, auf fremdem Hintergrund und skaliert."""
+
+    def bildschirm(self, tpl, grau, scale):
+        import cv2
+        h, w = tpl.shape
+        s = np.full((300, 500), grau, dtype=np.uint8)
+        s[100:100 + h, 120:120 + w] = tpl
+        return cv2.resize(s, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+
+    def test_jede_vorlage_trifft_nur_ihren_knopf(self):
+        alle = g._templates({"images_dir": IMAGES})
+        self.assertEqual([len(t) for t in alle.values()], [2, 2])
+        for knopf, vorlagen in alle.items():
+            for tpl in vorlagen:
+                for grau in (20, 235):
+                    for scale in (1.0, 1.25, 1.5):
+                        screen = self.bildschirm(tpl, grau, scale)
+                        with mock.patch.object(g, "screenshot", lambda u: (screen, 0, 0)):
+                            r = g.scan(None, alle)
+                        for name, (score, _) in r.items():
+                            with self.subTest(knopf=knopf, name=name, grau=grau, scale=scale):
+                                if name == knopf:
+                                    self.assertGreaterEqual(score, 0.90)
+                                else:
+                                    self.assertLess(score, 0.70)
+
+    def test_eigener_ordner_mit_nur_einer_sprache(self):
+        import cv2
+        bild = g.load_template(IMAGES / "anmelden-gw2.png")
+        with tempfile.TemporaryDirectory() as d:
+            cv2.imwrite(str(Path(d) / "anmelden-gw2.jpg"), bild)
+            with self.assertRaises(FileNotFoundError):   # "Spielen" fehlt ganz
+                g._templates({"images_dir": d})
+            cv2.imwrite(str(Path(d) / "play-gw2-en.jpg"), bild)
+            self.assertEqual([len(t) for t in g._templates({"images_dir": d}).values()], [1, 1])
 
 
 class Ablauf(unittest.TestCase):
@@ -205,8 +244,8 @@ class AddonForm(unittest.TestCase):
 
     def test_standard_ist_an_und_bilder_vorhanden(self):
         self.assertIs(g.DEFAULTS["enabled"], True)
-        for n in ("anmelden-gw2.jpg", "spielen-gw2.jpg"):
-            self.assertTrue((IMAGES / n).exists())
+        for n in sum(g.TEMPLATES.values(), ()):
+            self.assertTrue((IMAGES / f"{n}.png").exists(), n)
 
 
 if __name__ == "__main__":
