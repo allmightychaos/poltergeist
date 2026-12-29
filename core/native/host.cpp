@@ -225,7 +225,7 @@ static std::string info_hash(const std::vector<Addon>& addons) { return sha256(s
 
 static Reply status(const std::vector<Addon>& addons, const std::string& ip) {
     Json plugins = Json::object(), busy = Json::array();
-    std::vector<std::wstring> running = process_names();   // einmal je Anfrage
+    std::vector<Process> running = processes();   // einmal je Anfrage
     for (auto& a : addons) {
         Json info = Json::object();
         Vars vars;
@@ -239,7 +239,10 @@ static Reply status(const std::vector<Addon>& addons, const std::string& ip) {
         if (auto st = a.manifest.find("status"))          // {"feld": {"process": "x.exe"}} -> läuft das Programm?
             for (size_t i = 0; i < st->k.size(); i++) {
                 std::wstring exe = widen(st->a[i].str("process"));
-                info[st->k[i]] = std::any_of(running.begin(), running.end(), [&](const std::wstring& n) { return !_wcsicmp(n.c_str(), exe.c_str()); });
+                bool runs = false;
+                for (auto& p : running)
+                    if (!_wcsicmp(p.name.c_str(), exe.c_str())) { runs = true; notify_when_ended(p.pid); }   // sonst sähe HA das Ende erst bei der nächsten Abfrage
+                info[st->k[i]] = runs;
             }
         if (enabled && a.manifest.flag("status_command", false)) {   // "<exe> status" liefert weitere Felder (ein ausgeschaltetes Add-on startet nicht)
             if (update_installing()) {   // während eines Updates wird der Add-on-Ordner getauscht: kein Prozess daraus, es gilt der letzte bekannte Wert

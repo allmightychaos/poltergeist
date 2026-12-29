@@ -1,4 +1,4 @@
-// Meldungen an Home Assistant: "changed" (gesperrt, entsperrt, an-/abgemeldet, Host gestartet, aufgewacht), "suspend", "shutdown".
+// Meldungen an Home Assistant: "changed" (gesperrt, entsperrt, an-/abgemeldet, Host gestartet, aufgewacht, angezeigtes Programm beendet), "suspend", "shutdown".
 // Die Meldung enthält nur die Ereignisart; HA fragt danach selbst /status ab. Ziel ist die Adresse, von der die Anmeldung kam.
 // Im Leerlauf läuft nichts: ein Nachrichten-Thread wartet auf Windows, der Sende-Thread auf eine Bedingung. Timer gibt es nur
 // während eines Wiederholversuchs oder des Nachmeldens. Gesendet wird über einen Winsock-Socket (klartext HTTP), ohne WinHTTP.
@@ -11,6 +11,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <set>
 #include <thread>
 
 struct Sub { std::string ip, id; int port = 0; };
@@ -161,6 +162,26 @@ static void changed(bool retry, bool follow) {
     g_follow = g_follow || follow;
     if (retry) { g_retry = true; g_until = now + 300000; g_gap = 1000; g_last.clear(); }
     g_cv.notify_one();
+}
+
+// Programme, deren Laufen ein Add-on anzeigt (z. B. ein Spiel): je Programm wartet ein Thread auf das Ende, ohne CPU zu brauchen.
+void notify_when_ended(DWORD pid) {
+    static std::mutex m;
+    static std::set<DWORD> watched;
+    std::lock_guard<std::mutex> l(m);
+    if (pid == GetCurrentProcessId() || watched.count(pid)) return;
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!h) return;   // schon beendet oder geschützt: dann bleibt es bei der Abfrage
+    watched.insert(pid);
+    std::thread([h, pid] {
+        WaitForSingleObject(h, INFINITE);
+        {
+            std::lock_guard<std::mutex> l(m);
+            watched.erase(pid);   // vor CloseHandle: danach kann Windows die Nummer neu vergeben
+        }
+        CloseHandle(h);
+        changed(false, true);
+    }).detach();
 }
 
 // "suspend"/"shutdown": wartende und laufende Versuche von "changed" werden abgebrochen (nie nach dem Ereignis gesendet), dann wird

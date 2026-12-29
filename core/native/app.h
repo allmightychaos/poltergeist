@@ -38,7 +38,8 @@ std::vector<Addon> scan_addons();
 // process.cpp
 using Vars = std::vector<std::pair<std::string, std::string>>;   // zusätzliche Umgebungsvariablen
 struct Reply { int code = 500; Json body; };
-std::vector<std::wstring> process_names();        // Momentaufnahme: Namen aller laufenden Programme
+struct Process { std::wstring name; DWORD pid; };
+std::vector<Process> processes();                 // Momentaufnahme aller laufenden Programme
 Reply run_system(const Addon& a, const std::string& action, const Vars& vars, DWORD timeout_ms);
 int run_user(const Addon& a, const std::string& action, const Vars& vars);   // Exit-Code, -1 = nicht gestartet
 int run_setup(const Addon& a, const Vars& vars);   // "<exe> setup" mit eigenem Fenster -> Exit-Code, -1 = nicht gestartet
@@ -48,6 +49,7 @@ bool unpack_zip(const std::wstring& zip, const std::wstring& target);
 // notify.cpp: Meldungen an Home Assistant (Webhook)
 Reply notify_subscribe(const std::string& ip, const Json& body);   // POST /subscribe (Token ist geprüft): 200, 400 bei ungültigen Feldern
 std::string notify_push(const std::string& ip);   // für /status: erste 16 Hex von sha256(Kennung), "" ohne Anmeldung oder für eine andere Anfrage-IP
+void notify_when_ended(DWORD pid);                // "changed" melden, sobald dieses Programm endet (mehrfach aufrufen schadet nicht)
 void notify_start();                              // Abo laden, Ereignisse von Windows abonnieren, "changed" melden (Host gestartet)
 std::string sha256(const std::string& s);         // host.cpp: Hex
 

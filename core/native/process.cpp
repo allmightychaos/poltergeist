@@ -6,12 +6,12 @@
 #include <memory>
 #include <thread>
 
-std::vector<std::wstring> process_names() {
-    std::vector<std::wstring> out;
+std::vector<Process> processes() {
+    std::vector<Process> out;
     HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (s == INVALID_HANDLE_VALUE) return out;
     PROCESSENTRY32W e = { sizeof e };
-    for (BOOL ok = Process32FirstW(s, &e); ok; ok = Process32NextW(s, &e)) out.push_back(e.szExeFile);
+    for (BOOL ok = Process32FirstW(s, &e); ok; ok = Process32NextW(s, &e)) out.push_back({ e.szExeFile, e.th32ProcessID });
     CloseHandle(s);
     return out;
 }

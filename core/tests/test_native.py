@@ -1006,6 +1006,26 @@ class Native(unittest.TestCase):
         self.assertEqual(r.names()[-1], "shutdown")   # danach kommt nichts mehr
         self.assertNotIn(self.WEBHOOK, self.log())
 
+    def test_ende_eines_programms_wird_gemeldet(self):
+        exe = self.dir / "spielprobe.exe"
+        shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "PING.EXE"), exe)
+        self.write_addon(self.addons / "spiel", {**MANIFEST, "status": {"running": {"process": exe.name}}})
+        game = subprocess.Popen([str(exe), "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.addCleanup(game.wait)
+        self.addCleanup(game.kill)
+        r = self.receiver()
+        self.subscribe(r.port)
+        running = lambda: self.req("GET", "/status")[1]["plugins"]["spiel"]["running"]
+        self.assertTrue(self.wait_for(running))
+        for _ in range(3):   # mehrere Abfragen beobachten das Programm nur einmal
+            self.assertTrue(running())
+        self.assertEqual(r.names(), [])
+        game.kill()
+        self.assertTrue(self.wait_for(lambda: r.names(), 3), "keine Meldung: " + self.log())
+        self.assertFalse(running())
+        time.sleep(3)
+        self.assertEqual(r.names(), ["changed", "changed"])   # sofort und einmal nach 2 s
+
     def test_herunterfahren_aus_dem_systemprotokoll_meldet_shutdown(self):
         r = self.receiver()
         self.subscribe(r.port)
