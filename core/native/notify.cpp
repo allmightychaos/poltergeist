@@ -1,4 +1,4 @@
-// Meldungen an Home Assistant: "changed" (gesperrt, entsperrt, an-/abgemeldet, Host gestartet, aufgewacht, angezeigtes Programm beendet), "suspend", "shutdown".
+// Meldungen an Home Assistant: "changed" (gesperrt, entsperrt, an-/abgemeldet, Host gestartet, aufgewacht, angezeigtes Programm gestartet oder beendet), "suspend", "shutdown".
 // Die Meldung enthält nur die Ereignisart; HA fragt danach selbst /status ab. Ziel ist die Adresse, von der die Anmeldung kam.
 // Im Leerlauf läuft nichts: ein Nachrichten-Thread wartet auf Windows, der Sende-Thread auf eine Bedingung. Timer gibt es nur
 // während eines Wiederholversuchs oder des Nachmeldens. Gesendet wird über einen Winsock-Socket (klartext HTTP), ohne WinHTTP.
@@ -157,21 +157,21 @@ static void changed(bool retry, bool follow) {
     else if (now < g_quiet) return;
     if (g_sub.id.empty()) return;
     g_gen++;
+    g_follow = g_follow || follow || (g_want && !g_retry && g_due > now);   // ein noch wartendes Nachmelden nicht verschlucken
     g_want = true;
     g_due = now;
-    g_follow = g_follow || follow;
     if (retry) { g_retry = true; g_until = now + 300000; g_gap = 1000; g_last.clear(); }
     g_cv.notify_one();
 }
 
 // Programme, deren Laufen ein Add-on anzeigt (z. B. ein Spiel): je Programm wartet ein Thread auf das Ende, ohne CPU zu brauchen.
-void notify_when_ended(DWORD pid) {
+bool notify_when_ended(DWORD pid) {
     static std::mutex m;
     static std::set<DWORD> watched;
     std::lock_guard<std::mutex> l(m);
-    if (pid == GetCurrentProcessId() || watched.count(pid)) return;
+    if (pid == GetCurrentProcessId() || watched.count(pid)) return false;
     HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
-    if (!h) return;   // schon beendet oder geschützt: dann bleibt es bei der Abfrage
+    if (!h) return false;   // schon beendet oder geschützt: dann bleibt es bei der Abfrage
     watched.insert(pid);
     std::thread([h, pid] {
         WaitForSingleObject(h, INFINITE);
@@ -182,6 +182,26 @@ void notify_when_ended(DWORD pid) {
         CloseHandle(h);
         changed(false, true);
     }).detach();
+    return true;
+}
+
+// Das Tray setzt "Changed", sobald ein solches Programm ein Fenster nach vorn bringt. Dem Signal wird nicht getraut (jeder angemeldete
+// Benutzer darf es setzen): gemeldet wird nur, wenn wirklich eines läuft, das noch nicht beobachtet wird. Eigener Thread, weil die
+// Update-Suche lange blockieren kann.
+static void watch_started(HANDLE signal) {
+    while (WaitForSingleObject(signal, INFINITE) == WAIT_OBJECT_0) {
+        std::vector<Process> running = processes();
+        bool fresh = false;
+        for (auto& a : scan_addons())
+            if (auto st = a.manifest.find("status"))
+                for (auto& s : st->a) {
+                    std::wstring exe = widen(s.str("process"));
+                    for (auto& p : running)
+                        if (!_wcsicmp(p.name.c_str(), exe.c_str()) && notify_when_ended(p.pid)) fresh = true;
+                }
+        if (fresh) changed(false, false);
+        Sleep(1000);   // höchstens eine Prüfung je Sekunde, egal wie oft jemand das Ereignis setzt; ein Signal währenddessen bleibt gesetzt
+    }
 }
 
 // "suspend"/"shutdown": wartende und laufende Versuche von "changed" werden abgebrochen (nie nach dem Ereignis gesendet), dann wird
@@ -322,6 +342,7 @@ void notify_start() {
     DWORD e = PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_CALLBACK, &params, &reg);
     if (e) log("FEHLER: keine Stromereignisse (Fehler " + std::to_string(e) + ")");
     watch_shutdown();
+    if (HANDLE started = make_event(L"Changed", false)) std::thread(watch_started, started).detach();
     std::thread(ui).detach();
     std::thread(worker).detach();
     changed(true, false);

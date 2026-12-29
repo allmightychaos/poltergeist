@@ -461,7 +461,7 @@ static void finish_update(std::wstring exe, bool full) {
     log("[update] FEHLER: Poltergeist.exe.alt ließ sich nicht löschen");
 }
 
-static HANDLE make_event(const wchar_t* base, bool strict) {
+HANDLE make_event(const wchar_t* base, bool strict) {
     std::wstring name = std::wstring(L"Global\\Poltergeist.") + base + (data_dir_custom() ? L"." + std::to_wstring(data_tag()) : L"");
     // SYSTEM und Administratoren alles, angemeldete Benutzer nur Setzen und Warten: damit kann ein Tray eine Anfrage stellen, mehr nicht
     PSECURITY_DESCRIPTOR sd = nullptr;

@@ -49,7 +49,7 @@ bool unpack_zip(const std::wstring& zip, const std::wstring& target);
 // notify.cpp: Meldungen an Home Assistant (Webhook)
 Reply notify_subscribe(const std::string& ip, const Json& body);   // POST /subscribe (Token ist geprüft): 200, 400 bei ungültigen Feldern
 std::string notify_push(const std::string& ip);   // für /status: erste 16 Hex von sha256(Kennung), "" ohne Anmeldung oder für eine andere Anfrage-IP
-void notify_when_ended(DWORD pid);                // "changed" melden, sobald dieses Programm endet (mehrfach aufrufen schadet nicht)
+bool notify_when_ended(DWORD pid);                // "changed" melden, sobald dieses Programm endet (mehrfach aufrufen schadet nicht); true = bisher nicht beobachtet
 void notify_start();                              // Abo laden, Ereignisse von Windows abonnieren, "changed" melden (Host gestartet)
 std::string sha256(const std::string& s);         // host.cpp: Hex
 
@@ -58,6 +58,7 @@ int run_update_check();                           // --update-check: Hilfsprozes
 int run_update_apply(const std::wstring& dir, DWORD host_pid, unsigned long long host_start);   // --update-apply ORDNER PID STARTZEIT: Hilfsprozess als SYSTEM, tauscht aus, rollt zurück
 int run_selftest();                               // --selftest: die neue exe prüft sich selbst (vor dem Austausch), 0 = in Ordnung
 void update_start();                              // Host: Ereignisse und Zeitplan
+HANDLE make_event(const wchar_t* base, bool strict);   // Ereignis "Global\Poltergeist.<base>", das angemeldete Benutzer nur setzen dürfen; nullptr = nicht nutzbar
 Json update_info();                               // {"installed","latest","available","notes_url",...} für /status und /info
 Reply update_install(const std::string& ip, bool via_event);   // POST /update/install: 202, 404 no_update, 409 busy, 429
 const char* version_marker();

@@ -393,6 +393,27 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(w, m, wp, lp);
 }
 
+// ---------------------------------------------------------------- Start eines angezeigten Programms
+// Windows meldet jeden Wechsel des Vordergrundfensters. Gehört es zu einem Programm aus dem "status" eines Add-ons, prüft der Host selbst nach.
+// Namen und Titel anderer Fenster werden weder geloggt noch gespeichert.
+static std::vector<std::wstring> g_status;   // diese Programme (check_addons füllt die Liste)
+static void CALLBACK foreground(HWINEVENTHOOK, DWORD, HWND w, LONG, LONG, DWORD, DWORD) {
+    static DWORD hit = 0;   // zuletzt gemeldeter Prozess
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (!pid || pid == hit) return;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return;
+    wchar_t path[1024];
+    DWORD n = 1024;
+    bool ok = QueryFullProcessImageNameW(h, 0, path, &n) != 0;
+    CloseHandle(h);
+    if (!ok) return;
+    const wchar_t *slash = wcsrchr(path, L'\\'), *name = slash ? slash + 1 : path;
+    for (auto& exe : g_status)
+        if (!_wcsicmp(name, exe.c_str())) { if (signal_host(L"Changed")) hit = pid; return; }
+}
+
 // ---------------------------------------------------------------- Hinweis, wenn Add-ons dazugekommen sind
 static std::map<std::string, ULONGLONG> g_known;   // Add-on -> Kennung seines Ordners (neu nach jeder Installation)
 static std::set<std::wstring> g_bad;               // abgelehnte Zip-Dateien, die schon gemeldet sind
@@ -428,7 +449,10 @@ static std::wstring join(const std::vector<std::wstring>& v) {
 static void check_addons(bool first) {
     std::map<std::string, ULONGLONG> now;
     std::vector<std::wstring> added, updated, bad;
+    g_status.clear();
     for (auto& a : scan_addons()) {
+        if (auto st = a.manifest.find("status"))
+            for (auto& s : st->a) g_status.push_back(widen(s.str("process")));
         ULONGLONG id = now[a.name] = folder_id(a.dir);
         auto old = g_known.find(a.name);
         if (old == g_known.end()) added.push_back(mtext(a.manifest, "title", a.name));
@@ -509,6 +533,7 @@ int run_tray(bool dev, bool open) {
     GetFileAttributesExW(g_exe.c_str(), GetFileExInfoStandard, &g_exe_attr);
     HANDLE ewatch = FindFirstChangeNotificationW(exe_dir().c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE);
     open_uwatch();
+    SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, foreground, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     if (open) open_starts_host(dev);
     for (;;) {
         HANDLE hs[3];

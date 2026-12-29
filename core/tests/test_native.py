@@ -108,6 +108,13 @@ class Receiver:
         self.srv.server_close()
 
 
+def data_tag(data):   # wie data_tag() im Host: FNV-1a über den kleingeschriebenen Pfad
+    h = 1469598103934665603
+    for c in str(data):
+        h = ((h ^ ord(c.lower())) * 1099511628211) % 2**64
+    return h
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -1025,6 +1032,83 @@ class Native(unittest.TestCase):
         self.assertFalse(running())
         time.sleep(3)
         self.assertEqual(r.names(), ["changed", "changed"])   # sofort und einmal nach 2 s
+
+    def probe(self):   # Test-Host mit genau einem Statusprogramm, das nur der Test startet (im MANIFEST stünde auch das echte Poltergeist des Nutzers)
+        (self.addons / "fake" / "addon.json").write_text(json.dumps({**MANIFEST, "status": {}}), encoding="utf-8")
+        exe = self.dir / "spielprobe.exe"
+        shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "PING.EXE"), exe)
+        self.write_addon(self.addons / "spiel", {**MANIFEST, "status": {"running": {"process": exe.name}}})
+        return exe
+
+    def changed_event(self):
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenEventW.restype = wintypes.HANDLE
+        k.SetEvent.argtypes = k.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k.OpenEventW(0x0002, False, f"Global\\Poltergeist.Changed.{data_tag(self.data)}")
+        self.assertTrue(h, "kein Ereignis 'Changed': " + self.log())
+        self.addCleanup(k.CloseHandle, h)
+        return k, h
+
+    def test_programmstart_verschluckt_das_nachmelden_nicht(self):   # z. B. Entsperren, und gleich danach startet das Spiel
+        exe = self.probe()
+        r = self.receiver()
+        self.subscribe(r.port)
+        k, h = self.changed_event()
+        self.power(PBT_APMRESUMEAUTOMATIC)
+        self.assertTrue(self.wait_for(lambda: len(r.names()) == 1, 3), r.names())
+        time.sleep(0.5)   # das Nachmelden wartet jetzt (2 s)
+        game = subprocess.Popen([str(exe), "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.addCleanup(game.wait)
+        self.addCleanup(game.kill)
+        k.SetEvent(h)
+        self.assertTrue(self.wait_for(lambda: len(r.names()) == 3, 5), r.names())   # Aufwachen, Start, Nachmelden
+
+    def test_neues_programm_wird_nach_dem_signal_des_trays_gemeldet(self):
+        exe = self.probe()
+        r = self.receiver()
+        self.subscribe(r.port)
+        k, h = self.changed_event()
+        k.SetEvent(h)   # nichts läuft: keine Meldung
+        time.sleep(1)
+        self.assertEqual(r.names(), [])
+        game = subprocess.Popen([str(exe), "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        self.addCleanup(game.wait)
+        self.addCleanup(game.kill)
+        k.SetEvent(h)
+        self.assertTrue(self.wait_for(lambda: r.names(), 3), "keine Meldung: " + self.log())
+        k.SetEvent(h)   # schon beobachtet: nichts weiter
+        time.sleep(3)   # auch kein Nachmelden
+        self.assertEqual(r.names(), ["changed"])
+        game.kill()   # das Ende wird jetzt beobachtet, ohne dass je /status gefragt wurde
+        self.assertTrue(self.wait_for(lambda: len(r.names()) == 3, 6), r.names())
+
+    def test_tray_meldet_ein_statusprogramm_im_vordergrund(self):
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.GetModuleFileNameW.argtypes = [wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+        me = ctypes.create_unicode_buffer(1024)
+        k.GetModuleFileNameW(None, me, 1024)   # dieser Test ist das Statusprogramm (der Name ohne Groß-/Kleinschreibung)
+        self.probe()
+        r = self.receiver()
+        self.subscribe(r.port)
+        tray = subprocess.Popen([str(EXE), "--tray", "--data", str(self.data)])
+        self.addCleanup(tray.wait)
+        self.addCleanup(tray.kill)
+        time.sleep(2)
+        U.CreateWindowExW.restype = wintypes.HWND
+        U.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD] + [ctypes.c_int] * 4 + [ctypes.c_void_p] * 4
+        U.NotifyWinEvent.argtypes = [wintypes.DWORD, wintypes.HWND, wintypes.LONG, wintypes.LONG]
+        U.DestroyWindow.argtypes = [wintypes.HWND]
+        w = U.CreateWindowExW(0, "STATIC", "", 0, 0, 0, 0, 0, None, None, None, None)   # nie gezeigt
+        self.addCleanup(U.DestroyWindow, w)
+        foreground = lambda: U.NotifyWinEvent(3, w, 0, 0)   # EVENT_SYSTEM_FOREGROUND, ohne den Fokus wirklich zu wechseln
+        foreground()
+        time.sleep(1)
+        self.assertEqual(r.names(), [])   # kein Statusprogramm
+        # jetzt zeigt ein neues Add-on dieses Programm an: das Tray liest die Liste neu
+        self.write_addon(self.addons / "selbst", {**MANIFEST, "status": {"running": {"process": Path(me.value).name.upper()}}})
+        time.sleep(3)
+        foreground()
+        self.assertTrue(self.wait_for(lambda: r.names(), 3), "keine Meldung: " + self.log())
 
     def test_herunterfahren_aus_dem_systemprotokoll_meldet_shutdown(self):
         r = self.receiver()
