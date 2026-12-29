@@ -44,7 +44,7 @@ Settings (HA address, add-ons on or off): tray icon → "Settings…". Poltergei
 | [`unlock`](unlock/) | Types the Windows Hello PIN on the lock screen. Off by default; storing the PIN turns it on. |
 | [`power`](power/) | Lock, sleep (S3), shut down, log off. |
 | [`powerplan`](powerplan/) | Switch the Windows power plan (`high`, `balanced`, `saver`) and report the active one. |
-| [`gw2`](gw2/) | Starts the Guild Wars 2 launcher and clicks "Anmelden" ("Log in") and "Spielen" ("Play") by image recognition; the launcher has to be set to German for that. It only operates the launcher, nothing inside the game. |
+| [`gw2`](gw2/) | Starts the Guild Wars 2 launcher and clicks "Anmelden" ("Log in") and "Spielen" ("Play") by image recognition; the launcher can be set to German or English. It only operates the launcher, nothing inside the game. |
 
 Not affiliated with Guild Wars 2 or ArenaNet.
 
@@ -85,7 +85,7 @@ An add-on is a folder with an `addon.json` and an exe (any language), shipped as
 <details>
 <summary>Build it yourself</summary>
 
-Needs Windows with Visual Studio 2022 (C++). Core: `core\build-native.ps1`. Add-ons: `build-addon.ps1` in each add-on folder (result: one zip each). `gw2` also needs Python with PyInstaller. Output goes to `%USERPROFILE%\poltergeist-build`. More in [core/README.md](core/README.md).
+Needs Windows with Visual Studio 2022 (C++). Core: `core\build-native.ps1`. Add-ons: `build-addon.ps1` in each add-on folder (result: one zip each). Output goes to `%USERPROFILE%\poltergeist-build`. More in [core/README.md](core/README.md).
 
 </details>
 

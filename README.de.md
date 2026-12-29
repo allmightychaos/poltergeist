@@ -44,7 +44,7 @@ Einstellungen (HA-Adresse, Add-ons ein/aus): Tray-Symbol → "Einstellungen…".
 | [`unlock`](unlock/) | Tippt die Windows-Hello-PIN auf den Sperrbildschirm. Standardmäßig aus; das Hinterlegen der PIN schaltet es ein. |
 | [`power`](power/) | Sperren, Energiesparmodus (S3), Herunterfahren, Abmelden. |
 | [`powerplan`](powerplan/) | Windows-Energieplan umschalten (`high`, `balanced`, `saver`) und den aktiven Plan melden. |
-| [`gw2`](gw2/) | Startet den Guild-Wars-2-Launcher und klickt per Bilderkennung "Anmelden" und "Spielen". Bedient nur den Launcher, im Spiel selbst wird nichts automatisiert. |
+| [`gw2`](gw2/) | Startet den Guild-Wars-2-Launcher und klickt per Bilderkennung "Anmelden" und "Spielen" (Launcher Deutsch oder Englisch). Bedient nur den Launcher, im Spiel selbst wird nichts automatisiert. |
 
 Keine Verbindung zu Guild Wars 2 oder ArenaNet.
 
@@ -87,7 +87,7 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
 <details>
 <summary>Selbst bauen</summary>
 
-Braucht Windows mit Visual Studio 2022 (C++). Kern: `core\build-native.ps1`. Add-ons: `build-addon.ps1` im jeweiligen Ordner (Ergebnis je eine Zip). `gw2` braucht zusätzlich Python mit PyInstaller. Die Ausgabe landet in `%USERPROFILE%\poltergeist-build`. Mehr in [core/README.md](core/README.md).
+Braucht Windows mit Visual Studio 2022 (C++). Kern: `core\build-native.ps1`. Add-ons: `build-addon.ps1` im jeweiligen Ordner (Ergebnis je eine Zip). Die Ausgabe landet in `%USERPROFILE%\poltergeist-build`. Mehr in [core/README.md](core/README.md).
 
 </details>
 
