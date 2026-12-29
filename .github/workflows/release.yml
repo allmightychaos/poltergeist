@@ -13,9 +13,6 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022   # Visual Studio 2022; windows-latest hat inzwischen VS 2026
-    env:
-      PYTHON_VERSION: '3.14.3'
-      PY_PYTHON: '3.14'     # damit "py" in gw2/build-addon.ps1 das Python von setup-python nimmt
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,18 +24,6 @@ jobs:
         run: |
           if ((Get-Content core\native\version.h -Raw) -notmatch '#define APP_VERSION "([^"]+)"') { throw "APP_VERSION in version.h nicht gefunden" }
           if ($env:GITHUB_REF_NAME -cne "v$($Matches[1])") { throw "Tag $env:GITHUB_REF_NAME passt nicht zu APP_VERSION $($Matches[1])" }
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          architecture: x64
-
-      - name: Python-Pakete fuer gw2
-        shell: powershell
-        run: |
-          $v = py -c "import platform; print(platform.python_version())"
-          if ($v -ne $env:PYTHON_VERSION) { throw "py startet Python $v statt $env:PYTHON_VERSION" }
-          py -m pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.8 opencv-python-headless==5.0.0.93 numpy==2.5.2 pillow==12.3.0
 
       - name: Bauen und Dateien sammeln
         shell: powershell
