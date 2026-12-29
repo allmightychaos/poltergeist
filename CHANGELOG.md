@@ -4,6 +4,15 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.9.0 – 2026-12-29
+
+- **Add-on `gw2` in C++ statt Python:** Die Zip ist 0,16 statt 72 MB groß, die Suche auf dem Bildschirm rund sechsmal so schnell.
+- Add-on `gw2` erkennt den deutschen und den englischen Launcher, unabhängig vom Launcher-Theme.
+- Home Assistant erfährt sofort, wenn ein angezeigtes Programm (z. B. das Spiel) startet oder endet, auch wenn du es selbst am PC startest.
+- Wird der Launcher vor dem Anmelden geschlossen, ist das Add-on nach rund 10 s wieder frei statt nach bis zu 2 Minuten.
+- Release-Dateien baut jetzt GitHub Actions; signiert wird weiter lokal.
+- Einzelheiten in den Einträgen 0.8.1 und 0.8.2 darunter (ohne eigenes Release).
+
 ## 0.8.2 – 2026-12-29
 
 - Home Assistant erfährt auch sofort, wenn du ein angezeigtes Programm selbst am PC startest (z. B. das Spiel beim Add-on `gw2`), sobald sein Fenster in den Vordergrund kommt. Bisher fiel das erst bei der nächsten Abfrage auf, bis zu 60 s später.
