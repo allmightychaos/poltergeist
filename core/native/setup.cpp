@@ -263,7 +263,10 @@ int uninstall() {
         MoveFileExW(away.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
     std::error_code ec;
     fs::remove_all(install_dir(), ec);
-    if (data) fs::remove_all(data_dir(), ec);
+    if (data) {
+        fs::remove_all(data_dir(), ec);
+        RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\" APP_NAME);   // welche Update-Version das Tray schon gemeldet hat
+    }
     MessageBoxW(nullptr, ec ? T(L"Entfernt, einzelne Dateien blieben liegen.", L"Removed, but some files were left behind.") : T(APP_NAME L" wurde entfernt.", APP_NAME L" has been removed."), APP_NAME, MB_OK | MB_SETFOREGROUND);
     return 0;
 }
