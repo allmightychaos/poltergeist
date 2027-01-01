@@ -15,7 +15,7 @@ Der PC muss angemeldet und entsperrt sein (dafür gibt es `unlock`).
 | `tests/` | `py -m unittest discover -s tests`: Ablauf mit Attrappen und Bildvergleich (`pruefung.cpp`), ohne Spiel und ohne Eingaben |
 | `images/` | Vorlagen der Buttons: `anmelden-gw2.png`, `login-gw2-en.png`, `spielen-gw2.png`, `play-gw2-en.png` |
 
-Einstellungen (`plugins.gw2` in der `config.json`): `enabled`, `gw2_exe` (Standard: `C:\Program Files\Guild Wars 2\Gw2-64.exe`, anpassen),
+Einstellungen (`addons.gw2` in der `config.json`): `enabled`, `gw2_exe` (Standard: `C:\Program Files\Guild Wars 2\Gw2-64.exe`, anpassen),
 `images_dir` (eigene Vorlagen unter denselben Namen, `.png` oder `.jpg`; eine Sprache je Knopf genügt), `threshold` (0,80), `login_timeout` (120 s), `play_timeout` (180 s). HA-YAML für `/gw2/start`: [core/README.md](../core/README.md).
 
 Anmelden: "Anmelden" wird höchstens zweimal geklickt, je 20 s Wartezeit auf "Spielen" (ohne das Fenster nach vorn zu holen). Bleibt der Button, endet der
