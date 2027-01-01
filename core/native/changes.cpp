@@ -8,9 +8,24 @@
 #include <algorithm>
 
 static bool exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
-static const Json* plugin_of(const Json& cfg, const std::string& name) {
-    const Json* p = cfg.find("plugins");
+static const Json* conf_of(const Json& cfg, const std::string& name) {
+    const Json* p = cfg.find("addons");
     return p ? p->find(name) : nullptr;
+}
+// Bei beiden Schlüsseln gewinnt "addons" je Add-on, aber "enabled": false gilt aus beiden: "plugins" stammt dann von einer später gelaufenen
+// alten Version oder von Hand, und ein dort ausgeschaltetes Entsperren darf nicht wieder angehen.
+void plugins_to_addons(Json& c) {
+    auto it = std::find(c.k.begin(), c.k.end(), "plugins");
+    if (c.type != Json::Obj || it == c.k.end()) return;
+    size_t i = it - c.k.begin();
+    if (!c.find("addons")) { c.k[i] = "addons"; return; }
+    Json old = std::move(c.a[i]);
+    c.k.erase(it);
+    c.a.erase(c.a.begin() + i);
+    Json& now = c["addons"];
+    for (size_t j = 0; j < old.k.size(); j++)
+        if (!now.find(old.k[j])) now[old.k[j]] = old.a[j];
+        else if (!old.a[j].flag("enabled", true)) now[old.k[j]]["enabled"] = false;
 }
 // Standardwert einer Einstellung, die das Fenster zeigt (Schalter, Zahl oder Text), sonst nullptr
 static const Json* default_of(const Addon& a, const std::string& key) {
@@ -38,27 +53,28 @@ void publish_view() {
         return;
     }
     if (!Json::parse(text, c) || c.type != Json::Obj) { DeleteFileW(file.c_str()); return; }   // kaputt: das Fenster fragt dann nach Adminrechten
-    Json v = Json::object(), plugins = Json::object();
+    plugins_to_addons(c);
+    Json v = Json::object(), confs = Json::object();
     v["ha_ip"] = c.str("ha_ip");
     v["update_check"] = c.str("update_check");
     for (const Addon& a : scan_addons()) {
-        const Json* plug = plugin_of(c, a.name);
+        const Json* conf = conf_of(c, a.name);
         const Json* d = a.manifest.find("defaults");
         Json o = Json::object();
         bool on = d ? d->flag("enabled", true) : true;
-        o["enabled"] = plug ? plug->flag("enabled", on) : on;
-        o["todo"] = needs_setup(a, plug);
+        o["enabled"] = conf ? conf->flag("enabled", on) : on;
+        o["todo"] = needs_setup(a, conf);
         const Json* list = a.manifest.find("settings");
         for (size_t i = 0; list && list->type == Json::Arr && i < list->a.size(); i++) {
             std::string key = list->a[i].str("key");
             const Json* def = default_of(a, key);
             if (!def || key == "enabled" || key == "todo") continue;
-            const Json* cur = plug ? plug->find(key) : nullptr;
+            const Json* cur = conf ? conf->find(key) : nullptr;
             o[key] = cur && cur->type == def->type ? *cur : *def;
         }
-        plugins[a.name] = o;
+        confs[a.name] = o;
     }
-    v["plugins"] = plugins;
+    v["addons"] = confs;
     std::string out = v.dump(2);
     if (read_file(file, old) && old == out) return;
     write_file(file, out);
@@ -94,7 +110,7 @@ static bool plain_text(const Json& v) {   // Text ohne Steuerzeichen (ein NUL w�
 // Ein Wert eines Add-ons: nur "enabled" und die Felder aus "settings", Typ wie der Standardwert, Zahlen in den Grenzen des Manifests
 static bool check_value(const Addon& a, const Json& cfg, const std::string& key, const Json& v, Json& out) {
     out = v;
-    if (key == "enabled") return v.type == Json::Bool && !(v.b && needs_setup(a, plugin_of(cfg, a.name)));
+    if (key == "enabled") return v.type == Json::Bool && !(v.b && needs_setup(a, conf_of(cfg, a.name)));
     const Json* def = default_of(a, key);
     const Json* list = a.manifest.find("settings");
     const Json* s = nullptr;
@@ -113,7 +129,7 @@ static bool check_value(const Addon& a, const Json& cfg, const std::string& key,
 
 // Der Ablauf, damit nichts verloren geht: alles prüfen, Firewall (ohne Sperre, netsh dauert), dann unter der Sperre
 // config.json frisch lesen, nur die geänderten Werte eintragen, schreiben. Scheitert das, kommt die Firewall-Regel auf die alte Adresse zurück.
-// ch: {"ha_ip": "…", "update_check": "…", "plugins": {"name": {"feld": Wert}}}. Ein ungültiger Eintrag verwirft alles.
+// ch: {"ha_ip": "…", "update_check": "…", "addons": {"name": {"feld": Wert}}}. Ein ungültiger Eintrag verwirft alles.
 Apply apply_changes(const Json& ch) {
     auto addons = scan_addons();
     Json c;   // frisch lesen: Host und Einrichten haben seit dem Öffnen evtl. selbst geschrieben
@@ -127,7 +143,7 @@ Apply apply_changes(const Json& ch) {
         const Json& v = ch.a[i];
         if (k == "ha_ip" && plain_text(v) && valid_ip(widen(v.s))) ip = &v;
         else if (k == "update_check" && v.type == Json::Str && (v.s == "off" || v.s == "daily" || v.s == "weekly")) mode = &v;
-        else if (k == "plugins" && v.type == Json::Obj) {
+        else if (k == "addons" && v.type == Json::Obj) {
             for (size_t j = 0; j < v.k.size(); j++) {
                 const Json& fields = v.a[j];
                 auto a = std::find_if(addons.begin(), addons.end(), [&](const Addon& x) { return x.name == v.k[j]; });
@@ -153,7 +169,7 @@ Apply apply_changes(const Json& ch) {
         else {
             if (ip) c["ha_ip"] = ip->s;
             for (const Value& v : values)
-                if (c["plugins"].find(v.addon)) c["plugins"][v.addon][v.key] = v.v;
+                if (c["addons"].find(v.addon)) c["addons"][v.addon][v.key] = v.v;
             if (mode) c["update_check"] = mode->s;
             if (!write_file(data_dir() + L"\\config.json", c.dump(2))) err = APPLY_WRITE;
         }

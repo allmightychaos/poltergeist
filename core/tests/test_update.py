@@ -504,7 +504,7 @@ class Update(unittest.TestCase):
         self.assertFalse((self.inst / "Poltergeist.exe.fehler").exists())
         self.assertFalse((self.inst / "addons" / ".update-alt").exists())
         self.assertIn("alte Fassung wird zurückgestellt", self.log())
-        self.assertEqual(self.req("GET", "/status")[1]["plugins"]["unlock"]["farbe"], "blau")   # das Add-on läuft aus dem alten Ordner
+        self.assertEqual(self.req("GET", "/status")[1]["addons"]["unlock"]["farbe"], "blau")   # das Add-on läuft aus dem alten Ordner
 
     def test_rollback_nicht_moeglich_behaelt_die_alte_fassung(self):
         self.srv.add(f"v{V1}", self.good)
@@ -555,14 +555,14 @@ class Update(unittest.TestCase):
     def test_waehrend_der_installation_keine_aktionen_und_keine_status_prozesse(self):
         self.srv.delay = 4   # der Download des Zips dauert: so lange gilt "installing"
         self.release_good()
-        self.assertEqual(self.req("GET", "/status")[1]["plugins"]["unlock"]["farbe"], "blau")   # merkt sich den letzten Wert
+        self.assertEqual(self.req("GET", "/status")[1]["addons"]["unlock"]["farbe"], "blau")   # merkt sich den letzten Wert
         (self.inst / "addons" / "unlock" / "fake.exe").rename(self.inst / "addons" / "unlock" / "weg.exe")   # ein neuer Start liefe ins Leere
         self.assertEqual(self.req("POST", "/update/install")[0], 202)
         self.assertEqual(self.req("POST", "/unlock/echo"), (409, {"error": "updating"}))
         s = self.req("GET", "/status")[1]
         self.assertEqual(s["update"]["state"], "installing")
-        self.assertEqual(s["plugins"]["unlock"].get("farbe"), "blau")   # der letzte bekannte Wert, ohne Prozess
-        self.assertNotIn("error", s["plugins"]["unlock"])
+        self.assertEqual(s["addons"]["unlock"].get("farbe"), "blau")   # der letzte bekannte Wert, ohne Prozess
+        self.assertNotIn("error", s["addons"]["unlock"])
         self.assertTrue(self.wait_for(lambda: self.req("GET", "/info")[1]["version"] == V1, 45), self.log())
         self.assertIn("Update läuft", self.log())
 
@@ -580,7 +580,7 @@ class Update(unittest.TestCase):
         r = self.wait_result("failed")
         self.assertEqual(r["message"], "interrupted")
         self.assertTrue(self.wait_for(lambda: not (addons / ".update-alt").exists() and not (self.data / "updates").exists(), 30), "Aufräumen läuft nicht wieder")
-        self.assertEqual(self.req("GET", "/status")[1]["plugins"]["unlock"]["farbe"], "blau")
+        self.assertEqual(self.req("GET", "/status")[1]["addons"]["unlock"]["farbe"], "blau")
 
     def test_neuer_host_nach_absturz_im_stand_running_gilt_als_geklappt(self):
         (self.data / "update-run.json").write_text(json.dumps({"version": V, "state": "running", "message": "", "time": int(time.time())}))

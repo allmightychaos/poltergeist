@@ -1,0 +1,9 @@
+{
+  "title": "Example",
+  "exe": "example.exe",
+  "defaults": {"enabled": true, "greeting": "Hello"},
+  "settings": [{"key": "greeting", "label": "Greeting"}],
+  "actions": {"greet": {"title": "Greet", "icon": "mdi:hand-wave"}},
+  "status_command": true,
+  "sensors": {"on_battery": {"title": "On battery", "icon": "mdi:battery"}}
+}

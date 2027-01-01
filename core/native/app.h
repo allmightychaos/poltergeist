@@ -66,8 +66,9 @@ bool actions_running();                           // host.cpp: läuft gerade ein
 bool update_installing();                         // update.cpp: läuft eine Installation (Download bis Austausch)? Dann starten weder Aktionen noch status_command
 
 // changes.cpp: Ändern mit Adminrechten (Übergabe über die Befehlszeile, alles wird neu geprüft)
+void plugins_to_addons(Json& cfg);                  // Config von vor 1.0: "plugins" heißt jetzt "addons" (bei beiden gewinnt "addons", "aus" gilt aus beiden)
 enum Apply { APPLY_OK, APPLY_INVALID, APPLY_BROKEN, APPLY_FIREWALL, APPLY_BUSY, APPLY_WRITE };
-Apply apply_changes(const Json& changes);          // {"ha_ip", "update_check", "plugins": {name: {feld: wert}}}
+Apply apply_changes(const Json& changes);          // {"ha_ip", "update_check", "addons": {name: {feld: wert}}}
 bool parse_number(const std::wstring& in, bool decimal, const double* lo, const double* hi, std::string& out);
 bool needs_setup(const Addon& a, const Json* plug);   // Add-on mit "setup_file", die noch fehlt
 void publish_view();                               // public\settings.json: die nicht geheimen Werte für Fenster ohne Adminrechte

@@ -56,8 +56,8 @@ Alle Aufrufe brauchen den Header `X-Token`. Die Strecke HA → PC ist unverschl�
 
 | Endpunkt | Antwort |
 |---|---|
-| `GET /status` | `{"plugins": {"unlock": {"enabled", "locked"}, …}, "busy": [], "info": "…", "push": "…"}`; `info`: 16 Hex-Zeichen, Prüfsumme der Add-on-Beschreibung (wie in `/info`, ohne `enabled` und MACs) und der Version. Ändert sie sich, holt Home Assistant `/info` neu. `push`: siehe unten (seit 0.5). `update`: siehe "Updates" (seit 0.7). |
-| `GET /info` | Beschreibung für Home Assistant (startet keinen Add-on-Prozess): `{"id", "name", "version", "mac": [..], "addons": [{"name", "title", "title_en", "enabled", "actions": [{"name", "title", "title_en", "icon", "auth"}], "sensors": [{"key", "title", "title_en", "icon"}], "selects": [{"title", "title_en", "icon", "action", "arg", "options", "value"}]}]}`. `id`: die ersten 32 Hex-Zeichen von sha256("poltergeist" + MachineGuid) (`HKLM\SOFTWARE\Microsoft\Cryptography`; ist sie nicht lesbar, der Computername). Sie steht nicht in `config.json` und bleibt bei Neuinstallation und neuem Token gleich. `name`: Computername. `update`: dasselbe Objekt wie in `/status`. `mac`: aktive Ethernet-/WLAN-Karten mit IPv4-Gateway oder LAN-Adresse, klein mit Doppelpunkten; virtuelle (VPN, Hyper-V, VMware …) werden am Namen aussortiert. `title_en`, `icon`, `auth` (nur `challenge`), `sensors` und `selects` stehen nur, wenn vorhanden. Ein Manifest, in dem keine Aktion einen `title` hat, ist von vor 0.4: `/info` listet das Add-on mit leeren `actions` (nach dem Aktualisieren des Add-ons ändert sich die Prüfsumme, Home Assistant holt es neu). |
+| `GET /status` | `{"addons": {"unlock": {"enabled", "locked"}, …}, "busy": [], "info": "…", "push": "…"}`; `info`: 16 Hex-Zeichen, Prüfsumme der Add-on-Beschreibung (wie in `/info`, ohne `enabled` und MACs) und der Version. Ändert sie sich, holt Home Assistant `/info` neu. `push`: siehe unten (seit 0.5). `update`: siehe "Updates" (seit 0.7). `plugins`: Kopie von `addons` für ältere Clients (vor 1.0 hieß der Schlüssel so). |
+| `GET /info` | Beschreibung für Home Assistant (startet keinen Add-on-Prozess): `{"id", "name", "version", "mac": [..], "addons": [{"name", "title", "title_en", "enabled", "actions": [{"name", "title", "title_en", "icon", "auth"}], "sensors": [{"key", "title", "title_en", "icon"}], "selects": [{"title", "title_en", "icon", "action", "arg", "options", "value"}]}]}`. `id`: die ersten 32 Hex-Zeichen von sha256("poltergeist" + MachineGuid) (`HKLM\SOFTWARE\Microsoft\Cryptography`; ist sie nicht lesbar, der Computername). Sie steht nicht in `config.json` und bleibt bei Neuinstallation und neuem Token gleich. `name`: Computername. `update`: dasselbe Objekt wie in `/status`. `mac`: aktive Ethernet-/WLAN-Karten mit IPv4-Gateway oder LAN-Adresse, klein mit Doppelpunkten; virtuelle (VPN, Hyper-V, VMware …) werden am Namen aussortiert. `title_en`, `icon`, `auth` (nur `challenge`), `sensors` und `selects` stehen nur, wenn vorhanden. Eine Aktion ohne `title` heißt wie die Aktion. `auth` steht an einer Auswahl nur, wenn ihre Aktion versteckt ist und eine Challenge verlangt. |
 | `POST /subscribe` | Body `{"webhook_id": "<64 Hex, a-f>", "port": 1..65535}` (Unbekanntes wird ignoriert) → `200 {"status": "subscribed"}`, bei ungültigen Feldern `400 {"error": "bad_request"}`. Siehe "Meldungen an Home Assistant". |
 | `GET /challenge` | `{"nonce": ".."}`, gilt einmal und 30 s; eine neue ersetzt die alte |
 | `POST /update/install` | Installiert das geprüfte Update (seit 0.7, siehe "Updates"): `202 {"status": "started"}` sofort, `404 no_update`, `409 busy` (eine Aktion oder ein Update läuft), `429 rate_limited`. Solange es installiert wird, antworten Add-on-Aktionen mit `409 {"error": "updating"}`. Ein Add-on mit dem Namen `update` ist dadurch nicht über diesen Pfad erreichbar. |
@@ -65,6 +65,7 @@ Alle Aufrufe brauchen den Header `X-Token`. Die Strecke HA → PC ist unverschl�
 
 Fehler: falscher Token `403 {"error": "forbidden"}`; Add-on aus `403 {"error": "disabled"}`; falsche, fehlende oder abgelaufene Challenge-Antwort bei gültigem Token
 `403 {"error": "bad_response"}` (so kann Home Assistant ein geändertes Geheimnis erkennen); Rate-Limit `429 {"error": "rate_limited"}`.
+Ein Body, der kein JSON-Objekt in gültigem UTF-8 ist oder über 4096 Bytes hat: `400 {"error": "bad_request"}` (ein leerer Body ist erlaubt); es startet keine Aktion.
 
 ### Meldungen an Home Assistant (seit 0.5)
 
@@ -96,12 +97,14 @@ Poltergeist prüft die GitHub-Releases und meldet neue Versionen. **Installiert 
 `Poltergeist.exe.alt` im Programmordner ist die alte Fassung. Fehlt `Poltergeist.exe`, oder ist sie kaputt (`Poltergeist.exe.fehler` ist die als fehlerhaft erkannte neue): in einer Administrator-PowerShell
 `Rename-Item "C:\Program Files\Poltergeist\Poltergeist.exe.alt" "Poltergeist.exe"` (eine vorhandene kaputte `Poltergeist.exe` vorher löschen oder umbenennen), danach liegt ein Add-on-Ordner noch in `addons\.update-alt\<Name>`,
 und `addons\<Name>` fehlt oder ist neu: den Ordner `addons\<Name>` löschen und den aus `.update-alt` zurückverschieben. Dann `Poltergeist.exe --start` (oder Neustart des PCs). Das Log: `C:\ProgramData\Poltergeist\poltergeist.log`, Zeilen mit `[update]`.
-Im Zweifel das Setup einer früheren Version noch einmal ausführen: es behält Einstellungen, Token und PIN.
+Im Zweifel das Setup einer früheren Version noch einmal ausführen: es behält Token und PIN. Bei einer Version vor 1.0 fallen die Add-on-Einstellungen aber auf den Standard zurück, sobald die Config schon neu gespeichert wurde (dann heißt der Abschnitt `addons` statt `plugins`).
 
 Nur mit `--data` (Tests) gelten die Einstellungen `update_url` (statt GitHub, auch http), `update_pubkey` und `update_pubkey2` (statt der einkompilierten Schlüssel), `update_check_delay`, `update_check_interval`, `update_ack_seconds`, `update_test_no_ack` (der neue Host meldet sich nicht: löst das Zurückrollen aus) und `update_strict_owner` (auch der eigene Besitzer eines vorab angelegten Ereignisses gilt als fremd).
 Eine Testversion der exe baut `build-native.ps1 -TestVersion 0.7.1` (nur für die Tests, nie für ein Release).
 
 ## Add-ons schreiben
+
+Die verbindliche Beschreibung ab 1.0 ist [ADDONS.md](ADDONS.md) (Englisch).
 
 Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), verteilt als Zip mit genau diesem Ordner. Name: `a-z 0-9 _ -`.
 
@@ -136,8 +139,8 @@ Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), ve
 - Für `GET /info` (nur diese Felder, nie `defaults` oder Einstellungswerte): `title_en` (optional, englischer Titel; neben jedem `title` erlaubt, am Add-on, an Aktionen, Anzeigen und Auswahlen; die HA-Integration zeigt ihn, wenn Home Assistant nicht auf Deutsch läuft, sonst `title`; gehört zur Prüfsumme), je Aktion `title` (sonst der Name), `icon` (mdi:…) und `hidden: true`
   (Aktion fehlt in `/info`, bleibt aber aufrufbar, z. B. `diag`); `sensors` (Objekt: Status-Feld → `title`, `icon`) macht aus Ja/Nein-Feldern von `/status` Anzeigen;
   `selects` (Liste) beschreibt eine Auswahl: `action` ist die Aktion, `arg` das Body-Feld mit der gewählten Kennung, `options` das Feld in `/status` mit der Liste
-  `[{"id", "name"}]` und `value` das Feld mit der aktiven Kennung (z. B. `powerplan`: `plans` und `active`). Ein Add-on mit ungültigem Manifest (kein gültiges
-  JSON, ungültiges UTF-8) wird übersprungen und einmal im Log gemeldet.
+  `[{"id", "name"}]` und `value` das Feld mit der aktiven Kennung (z. B. `powerplan`: `plans` und `active`). Ein Add-on mit ungültigem Manifest (Regeln in
+  [ADDONS.md](ADDONS.md)) wird übersprungen und mit Grund im Log gemeldet.
 - `status` prüft, ob ein Programm läuft. Mit `status_command: true` liefert zusätzlich `beispiel.exe status` eigene Felder.
 - `"setup": "PIN hinterlegen…"` macht aus dem Add-on einen Menüpunkt im Tray. Er startet `beispiel.exe setup` mit Adminrechten und den
   `SET_`-Variablen; das Add-on zeigt sein eigenes Fenster. Exit-Code 0 schaltet es ein, 1 heißt abgebrochen. Übers Netz nicht erreichbar.
@@ -246,7 +249,7 @@ script:
             - delay: 3
             - action: rest_command.poltergeist_status
               response_variable: st2
-          until: "{{ (st2.content if st2.content is mapping else st2.content | from_json).plugins.unlock.locked == false or repeat.index >= 20 }}"
+          until: "{{ (st2.content if st2.content is mapping else st2.content | from_json).addons.unlock.locked == false or repeat.index >= 20 }}"
       - delay: 10   # Desktop fertig laden lassen
       - action: rest_command.poltergeist_gw2_start
 ```

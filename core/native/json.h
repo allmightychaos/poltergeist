@@ -199,12 +199,17 @@ private:
             if (lit("true")) { j = Json(true); return true; }
             if (lit("false")) { j = Json(false); return true; }
             if (lit("null")) return true;
-            const char* start = p;
+            const char* start = p;   // Zahl streng nach der JSON-Grammatik: sie wird unverändert wieder ausgegeben
+            auto digits = [&] { const char* s = p; while (p < end && *p >= '0' && *p <= '9') p++; return p > s; };
             if (*p == '-') p++;
-            const char* digits = p;
-            while (p < end && *p >= '0' && *p <= '9') p++;
-            if (p == digits) return false;
-            while (p < end && ((*p >= '0' && *p <= '9') || strchr(".eE+-", *p))) p++;
+            if (p < end && *p == '0') p++;
+            else if (!digits()) return false;
+            if (p < end && *p == '.') { p++; if (!digits()) return false; }
+            if (p < end && (*p == 'e' || *p == 'E')) {
+                p++;
+                if (p < end && (*p == '+' || *p == '-')) p++;
+                if (!digits()) return false;
+            }
             j.type = Num;
             j.s.assign(start, p);
             return true;

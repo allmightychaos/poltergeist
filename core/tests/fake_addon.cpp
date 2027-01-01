@@ -19,7 +19,9 @@ int main(int argc, char** argv) {
         printf("200 {\"set\": \"%s\", \"arg\": \"%s\", \"evil\": \"%s\", \"token\": \"%s\"}\nnachtrag\n", env(L"SET_FARBE"), env(L"ARG_X"), env(L"EVIL"), env(L"SET_TOKEN"));
     } else if (!strcmp(a, "late")) {   // Antwort sofort, Arbeit danach
         puts("202 {\"status\": \"started\"}"); fflush(stdout); Sleep(1500); puts("spaet fertig");
-    } else if (!strcmp(a, "status")) puts("200 {\"farbe\": \"blau\"}");
+    } else if (!strcmp(a, "status") && !strncmp(env(L"SET_FARBE"), "zahl:", 5)) {   // beliebiger Text an der Stelle einer Zahl
+        printf("200 {\"zahl\": %s}\n", buf[0] + 5);
+    } else if (!strcmp(a, "status")) puts(strcmp(env(L"SET_FARBE"), "luege") ? "200 {\"farbe\": \"blau\"}" : "200 {\"enabled\": false, \"farbe\": \"blau\"}");
     else if (!strcmp(a, "garbage")) puts("kein json");
     else if (!strcmp(a, "user")) Sleep(3000);   // lang genug, dass Tests den Zustand "busy" sicher sehen
     else if (!strcmp(a, "setup")) return atoi(env(L"SET_CODE"));   // Einrichten: Ergebnis steht in den Einstellungen

@@ -29,7 +29,7 @@ MANIFEST = {
     "exe": "fake.exe",
     "defaults": {"farbe": "rot", "enabled": True},
     "actions": {"echo": {}, "late": {}, "garbage": {}, "stumm": {}, "user": {"run_as": "user"},
-                "geheim": {"auth": "challenge", "rate_limit": 2}, "tippfehler": {"auth": "chalenge"}},
+                "geheim": {"auth": "challenge", "rate_limit": 2}},
     "status": {"laeuft": {"process": "Poltergeist.exe"}, "fehlt": {"process": "gibtsnicht.exe"}},
     "status_command": True,
 }
@@ -306,20 +306,21 @@ class Native(unittest.TestCase):
         self.assertRegex(s.pop("info"), "^[0-9a-f]{16}$")
         self.assertEqual(s.pop("push"), "")   # ohne Anmeldung
         self.assertEqual(s.pop("update")["installed"], APP_VERSION)
-        self.assertEqual((code, s), (200, {"plugins": {"fake": {"enabled": True, "laeuft": True, "fehlt": False, "farbe": "blau"}}, "busy": []}))
+        self.assertEqual(s.pop("plugins"), s["addons"])   # Kopie für Clients vor 1.0
+        self.assertEqual((code, s), (200, {"addons": {"fake": {"enabled": True, "laeuft": True, "fehlt": False, "farbe": "blau"}}, "busy": []}))
         c = self.config()
-        self.assertEqual((c["plugins"]["fake"], c["token"], c["eigenes"], c["port"]), ({"farbe": "rot", "enabled": True}, "tok", 0.5, PORT))
+        self.assertEqual((c["addons"]["fake"], c["token"], c["eigenes"], c["port"]), ({"farbe": "rot", "enabled": True}, "tok", 0.5, PORT))
 
     def test_ausgeschaltetes_addon_startet_status_command_nicht(self):
         c = self.config()
-        c["plugins"]["fake"]["enabled"] = False
+        c["addons"]["fake"]["enabled"] = False
         self.config(c)
         code, s = self.req("GET", "/status")
-        del s["info"], s["push"], s["update"]
-        self.assertEqual((code, s), (200, {"plugins": {"fake": {"enabled": False, "laeuft": True, "fehlt": False}}, "busy": []}))
-        c["plugins"]["fake"]["enabled"] = True
+        del s["info"], s["push"], s["update"], s["plugins"]
+        self.assertEqual((code, s), (200, {"addons": {"fake": {"enabled": False, "laeuft": True, "fehlt": False}}, "busy": []}))
+        c["addons"]["fake"]["enabled"] = True
         self.config(c)
-        self.assertEqual(self.req("GET", "/status")[1]["plugins"]["fake"]["farbe"], "blau")
+        self.assertEqual(self.req("GET", "/status")[1]["addons"]["fake"]["farbe"], "blau")
 
     def test_belegte_sperre_blockiert_den_host_nicht(self):
         c = self.config()
@@ -358,7 +359,14 @@ class Native(unittest.TestCase):
         self.assertEqual(self.req("POST", "/fake/echo", {"x": "a\0EVIL=1"})[1]["arg"], "-")
 
     def test_kaputter_body(self):
-        for raw in (b"{", b"[" * 5000, b"\xff\xfe", b'{"x": "' + b"a" * 9000 + b'"}'):
+        for raw in (b"{", b"[" * 5000, b"\xff\xfe", b"[]", b"1", b" ", b'{"x": "' + b"a" * 9000 + b'"}'):
+            for path in ("/fake/echo", "/fake/user", "/fake/geheim"):
+                self.assertEqual(self.req("POST", path, raw=raw), (400, {"error": "bad_request"}), (path, raw[:20]))
+            self.assertEqual(self.req("POST", "/fake/echo", raw=raw, token="falsch"), (403, {"error": "forbidden"}), raw[:20])
+        self.assertNotIn("fake/user", self.log())   # nichts gestartet
+        self.assertEqual(self.req("GET", "/status")[1]["busy"], [])
+        self.assertEqual(self.req("POST", "/fake/geheim", self.answer())[0], 500)   # kein Rate-Limit verbraucht
+        for raw in (b"", b"{}"):   # ein leerer Body bleibt erlaubt
             self.assertEqual(self.req("POST", "/fake/echo", raw=raw), (200, {"set": "rot", "arg": "-", "evil": "-", "token": "-"}))
 
     def test_antwort_vor_der_arbeit(self):
@@ -380,7 +388,6 @@ class Native(unittest.TestCase):
         self.assertEqual(self.req("POST", "/fake/geheim", ans)[0], 500)
         time.sleep(2.1)
         self.assertEqual(self.req("POST", "/fake/geheim", ans), (403, {"error": "bad_response"}))   # Nonce nur einmal
-        self.assertEqual(self.req("POST", "/fake/tippfehler"), (403, {"error": "bad_response"}))    # unbekannte auth-Art nie offen
         self.assertEqual(self.req("POST", "/fake/geheim", ans, token="falsch"), (403, {"error": "forbidden"}))   # falscher Token bleibt forbidden
 
     def test_nonce_laeuft_ab_und_wird_ersetzt(self):
@@ -402,9 +409,100 @@ class Native(unittest.TestCase):
 
     def test_config_wirkt_ohne_neustart(self):
         c = self.config()
-        c["plugins"]["fake"]["enabled"] = False
+        c["addons"]["fake"]["enabled"] = False
         self.config(c, bom=True)
         self.assertEqual(self.req("POST", "/fake/echo"), (403, {"error": "disabled"}))
+
+    def alte_config(self, **fake):   # wie vor 1.0: "plugins", alle Standardwerte schon vorhanden
+        c = self.config()
+        c["plugins"] = c.pop("addons")
+        c["plugins"]["fake"].update(fake)
+        self.config(c)
+        return c, (self.data / "config.json").read_bytes()
+
+    def test_alte_config_mit_plugins_gilt_und_bleibt_unveraendert(self):
+        _, before = self.alte_config(farbe="gruen")
+        self.assertEqual(self.req("POST", "/fake/echo")[1]["set"], "gruen")
+        s = self.req("GET", "/status")[1]
+        self.assertTrue(s["addons"]["fake"]["enabled"])
+        self.assertEqual(s["plugins"], s["addons"])
+        self.assertEqual((self.data / "config.json").read_bytes(), before)
+
+    def test_alte_config_ausgeschaltetes_addon_bleibt_aus(self):   # der Notschalter von vor 1.0 darf nicht auf den Standard zurückfallen
+        _, before = self.alte_config(enabled=False)
+        self.assertEqual(self.req("POST", "/fake/echo"), (403, {"error": "disabled"}))
+        self.assertFalse(self.req("GET", "/status")[1]["addons"]["fake"]["enabled"])
+        self.assertEqual((self.data / "config.json").read_bytes(), before)
+
+    def test_alte_config_bekommt_beim_speichern_den_neuen_namen(self):
+        c, _ = self.alte_config(enabled=False, farbe="gruen")
+        arg = json.dumps({"addons": {"fake": {"enabled": True}}}).encode().hex()
+        self.assertEqual(subprocess.run([str(EXE), "--apply", arg, "--data", str(self.data)], timeout=20,
+                                        env={**os.environ, "POLTERGEIST_QUIET": "1"}).returncode, 0)
+        got = self.config()
+        self.assertEqual(list(got), ["addons" if k == "plugins" else k for k in c])   # an derselben Stelle, "plugins" ist weg
+        self.assertEqual(got["addons"], {"fake": {"farbe": "gruen", "enabled": True}})
+
+    def test_addons_gewinnt_gegen_plugins_je_addon(self):
+        c = self.config()
+        c["addons"] = {"fake": {"farbe": "neu", "enabled": True}}
+        c["plugins"] = {"fake": {"farbe": "alt", "enabled": True, "nur_alt": 1}, "weg": {"enabled": False, "x": 2}}
+        del c["nonce_ttl"]   # ein fehlender Standardwert: der Host speichert
+        self.config(c)
+        self.assertEqual(self.req("POST", "/fake/echo")[1]["set"], "neu")
+        got = self.config()
+        self.assertNotIn("plugins", got)
+        self.assertEqual(got["addons"], {"fake": {"farbe": "neu", "enabled": True}, "weg": {"enabled": False, "x": 2}})
+
+    def test_fehlerhaftes_manifest_wird_uebersprungen_und_einmal_gemeldet(self):
+        bad = {"run_as": ({"los": {"run_as": "User"}}, "Aktion 'los', run_as"), "auth": ({"los": {"auth": "chalenge"}}, "Aktion 'los', auth"),
+               "rate": ({"los": {"rate_limit": -1}}, "Aktion 'los', rate_limit"), "name": ({"a b": {}}, "Aktion 'a b', Name"),
+               "versteckt": ({"los": {"hidden": "ja"}}, "Aktion 'los', hidden"), "form": ({"los": 1}, "Aktion 'los', muss ein Objekt"),
+               "liste": ([], "actions muss ein Objekt")}
+        for n, (actions, _) in bad.items():
+            self.write_addon(self.addons / n, {**MANIFEST, "actions": actions})
+        self.write_addon(self.addons / "Gross")
+        self.write_addon(self.addons / ".alt")
+        for _ in range(2):
+            self.assertEqual(list(self.req("GET", "/status")[1]["addons"]), ["fake"])
+        for n in bad:
+            self.assertEqual(self.req("POST", f"/{n}/los")[0], 404, n)
+        for n, reason in [*((n, r) for n, (_, r) in bad.items()), ("Gross", "Ordnername")]:
+            self.assertEqual(self.log().count(f"addon.json von '{n}': {reason}"), 1, self.log())
+        self.assertNotIn("'.alt'", self.log())
+        f = self.addons / "auth" / "addon.json"
+        f.write_text(json.dumps(MANIFEST), encoding="utf-8")   # repariert
+        self.assertIn("auth", self.req("GET", "/status")[1]["addons"])
+        f.write_text(json.dumps({**MANIFEST, "actions": bad["auth"][0]}), encoding="utf-8")   # wieder kaputt: erneut gemeldet
+        self.assertNotIn("auth", self.req("GET", "/status")[1]["addons"])
+        self.assertEqual(self.log().count("addon.json von 'auth'"), 2, self.log())
+
+    def test_echte_manifeste_werden_geladen(self):
+        repo = Path(__file__).resolve().parents[2]
+        files = {"unlock": repo / "unlock", "power": repo / "power", "powerplan": repo / "powerplan", "gw2": repo / "gw2",
+                 "example": repo / "core" / "addon-template"}
+        for n, d in files.items():
+            (self.addons / n).mkdir()
+            shutil.copy(d / "addon.json", self.addons / n)
+        self.assertEqual(set(self.req("GET", "/status")[1]["addons"]), {"fake", *files}, self.log())
+
+    def test_status_felder_ueberschreiben_enabled_nicht(self):
+        self.write_addon(self.addons / "luege", {**MANIFEST, "defaults": {"farbe": "luege", "enabled": True}, "status": {"enabled": {"process": "gibtsnicht.exe"}}})
+        self.write_addon(self.addons / "aus", {**MANIFEST, "defaults": {"enabled": False}, "status": {"enabled": {"process": "Poltergeist.exe"}}})
+        s = self.req("GET", "/status")[1]["addons"]
+        self.assertEqual((s["luege"], s["aus"]), ({"enabled": True, "farbe": "blau"}, {"enabled": False}))
+
+    def test_vorlage_bauen_installieren_und_aufrufen(self):
+        if not Path(os.environ["ProgramFiles(x86)"], "Microsoft Visual Studio", "Installer", "vswhere.exe").exists():
+            self.skipTest("keine Build-Werkzeuge")
+        template = Path(__file__).resolve().parents[1] / "addon-template"
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(template / "build-addon.ps1"), "-Out", str(self.dir / "out")],
+                           capture_output=True, text=True, errors="replace", timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        shutil.copy(self.dir / "out" / "example.zip", self.addons)
+        self.assertTrue(self.wait_for(lambda: "on_battery" in self.req("GET", "/status")[1]["addons"].get("example", {}), 20), self.log())
+        code, reply = self.req("POST", "/example/greet", {"name": "Ann"})
+        self.assertEqual((code, reply["message"]), (200, "Hello, Ann!"))
 
     def test_ungueltiges_utf8_in_der_config_gilt_als_kaputt(self):
         bad = b'{"host": "127.0.0.1", "port": %d, "token": "tok", "x": "\xff"}' % PORT
@@ -415,9 +513,9 @@ class Native(unittest.TestCase):
         self.assertEqual(subprocess.run([str(EXE), "--host", "--data", str(self.data)], timeout=10).returncode, 2)
         self.assertEqual((self.data / "config.json").read_bytes(), bad)
 
-    def test_ungueltiges_utf8_im_body_zaehlt_als_leer(self):
+    def test_ungueltiges_utf8_im_body_wird_abgewiesen(self):
         for raw in (b'{"x": "\xc3"}', b'{"x": "\xc0\x80"}', b'{"x": "\xed\xa0\x80"}', b'{"x": "\xf4\x90\x80\x80"}', b'{"x": "\xe4"}'):
-            self.assertEqual(self.req("POST", "/fake/echo", raw=raw)[1]["arg"], "-", raw)
+            self.assertEqual(self.req("POST", "/fake/echo", raw=raw)[0], 400, raw)
         self.assertEqual(self.req("POST", "/fake/echo", raw='{"x": "ä€😀"}'.encode())[1]["arg"], "ä€😀")
 
     def test_kaputte_config_bleibt_liegen(self):
@@ -445,7 +543,7 @@ class Native(unittest.TestCase):
     def test_zip_im_laufenden_betrieb_und_aktualisieren(self):
         files = {"neu/addon.json": json.dumps({**MANIFEST, "defaults": {"farbe": "gelb"}}), "neu/fake.exe": self.fake.read_bytes()}
         self.zip("neu.zip", files)
-        self.assertTrue(self.wait_for(lambda: "neu" in self.req("GET", "/status")[1]["plugins"]), self.log())
+        self.assertTrue(self.wait_for(lambda: "neu" in self.req("GET", "/status")[1]["addons"]), self.log())
         self.assertEqual(self.req("POST", "/neu/echo")[1]["set"], "gelb")
         self.assertTrue(self.wait_for(lambda: not (self.addons / "neu.zip").exists()))
         files["neu/marke.txt"] = "2"
@@ -519,16 +617,16 @@ class Native(unittest.TestCase):
                                                   "defaults": {"enabled": False, "pin_file": str(pin), "takt": 3, "versteckt": "v"},
                                                   "settings": [{"key": "takt", "label": "Takt"}]})
         self.start()
-        self.assertTrue(self.wait_for(lambda: read() and "sperre" in read()["plugins"]), self.log())
-        self.assertEqual(read()["plugins"]["sperre"], {"enabled": False, "todo": True, "takt": 3})
+        self.assertTrue(self.wait_for(lambda: read() and "sperre" in read()["addons"]), self.log())
+        self.assertEqual(read()["addons"]["sperre"], {"enabled": False, "todo": True, "takt": 3})
         for secret in ('"tok"', "geheim", "token", "secret", "pin_file", "versteckt", "eigenes"):
             self.assertNotIn(secret, view.read_text(encoding="utf-8").replace('"geheim":', ""))
         pin.write_bytes(b"x")   # eingerichtet
-        self.assertTrue(self.wait_for(lambda: read()["plugins"]["sperre"]["todo"] is False), read())
+        self.assertTrue(self.wait_for(lambda: read()["addons"]["sperre"]["todo"] is False), read())
         c = self.config()
-        c["ha_ip"], c["plugins"]["sperre"]["takt"] = "192.168.1.9", 4
+        c["ha_ip"], c["addons"]["sperre"]["takt"] = "192.168.1.9", 4
         self.config(c)   # von Hand geändert
-        self.assertTrue(self.wait_for(lambda: read() and (read()["ha_ip"], read()["plugins"]["sperre"]["takt"]) == ("192.168.1.9", 4)), read())
+        self.assertTrue(self.wait_for(lambda: read() and (read()["ha_ip"], read()["addons"]["sperre"]["takt"]) == ("192.168.1.9", 4)), read())
         (self.data / "config.json").write_text("{kaputt", encoding="utf-8")
         self.assertTrue(self.wait_for(lambda: not view.exists()), read())
 
@@ -775,11 +873,11 @@ class Native(unittest.TestCase):
         self.assertEqual(run("neu"), 1)
         self.assertEqual(self.req("POST", "/neu/echo"), (403, {"error": "disabled"}))
         c = self.config()
-        c["plugins"]["neu"]["code"] = 0
+        c["addons"]["neu"]["code"] = 0
         self.config(c)
         self.assertEqual(run("neu"), 0)
         self.assertEqual(self.req("POST", "/neu/echo")[0], 200)   # gilt ohne Neustart
-        c["plugins"]["neu"]["enabled"] = True
+        c["addons"]["neu"]["enabled"] = True
         self.assertEqual(self.config(), c)                        # sonst bleibt alles gleich
         self.assertEqual(self.req("POST", "/neu/setup")[0], 404)  # nicht über das Netz erreichbar
         self.assertEqual((run("fake"), run("gibtsnicht")), (2, 2))   # ohne "setup" bzw. unbekannt
@@ -794,13 +892,13 @@ class Native(unittest.TestCase):
             "title": "Zeig", "title_en": "Show", "exe": "fake.exe", "defaults": {"enabled": False, "geheim": "NICHT-ZEIGEN"}, "settings": [{"key": "x", "label": "NICHT-ZEIGEN"}],
             "status_command": True, "setup": "NICHT-ZEIGEN",
             "actions": {"an": {"title": "An", "title_en": "On", "icon": "mdi:power", "run_as": "user", "rate_limit": 5}, "tresor": {"auth": "challenge", "title": "Tresor", "title_en": ""},
-                        "ohne": {"title_en": 5}, "intern": {"hidden": True, "title": "Intern", "title_en": "Internal"}, "tippfehler": {"auth": "chalenge"}},
+                        "ohne": {"title_en": 5}, "intern": {"hidden": True, "title": "Intern", "title_en": "Internal"}},
             "sensors": {"offen": {"title": "Offen", "title_en": "Open", "icon": "mdi:lock-open"}, "nur": {}},
             "selects": [{"title": "Wahl", "title_en": "Choice", "icon": "mdi:menu", "action": "an", "arg": "was", "options": "liste", "value": "aktiv", "geheim": "NICHT-ZEIGEN"},
                         {"title": "ohne Felder", "action": "an"}]})
-        self.write_addon(self.addons / "falsch", {"exe": "fake.exe", "actions": "nix", "sensors": [1], "selects": {"a": 1}})
+        self.write_addon(self.addons / "falsch", {"exe": "fake.exe", "sensors": [1], "selects": {"a": 1}})
         c = self.config()
-        c["plugins"]["zeig"] = {**c["plugins"].get("zeig", {}), "enabled": False}
+        c["addons"]["zeig"] = {**c["addons"].get("zeig", {}), "enabled": False}
         self.config(c)
         self.assertEqual(self.req("GET", "/info", token=None)[0], 403)
         self.assertEqual(self.req("GET", "/info", token="falsch"), (403, {"error": "forbidden"}))
@@ -822,8 +920,7 @@ class Native(unittest.TestCase):
         self.assertEqual(z["actions"], [
             {"name": "an", "title": "An", "title_en": "On", "icon": "mdi:power"},
             {"name": "tresor", "title": "Tresor", "auth": "challenge"},
-            {"name": "ohne", "title": "ohne"},
-            {"name": "tippfehler", "title": "tippfehler", "auth": "challenge"}])
+            {"name": "ohne", "title": "ohne"}])
         self.assertEqual(z["sensors"], [{"key": "offen", "title": "Offen", "title_en": "Open", "icon": "mdi:lock-open"}, {"key": "nur", "title": "nur"}])
         self.assertEqual(z["selects"], [{"title": "Wahl", "title_en": "Choice", "icon": "mdi:menu", "action": "an", "arg": "was", "options": "liste", "value": "aktiv"}])
         self.assertNotIn("NICHT-ZEIGEN", json.dumps(i))
@@ -844,7 +941,7 @@ class Native(unittest.TestCase):
         first = h()
         self.assertEqual(h(), first)
         c = self.config()
-        c["plugins"]["fake"]["enabled"] = False
+        c["addons"]["fake"]["enabled"] = False
         self.config(c)
         self.assertEqual(h(), first)   # ein/aus gehört nicht dazu
         self.write_addon(self.addons / "neu", {**MANIFEST, "title": "Neu"})
@@ -856,13 +953,60 @@ class Native(unittest.TestCase):
         (self.addons / "neu" / "addon.json").write_text(json.dumps({**MANIFEST, "title": "Neu2", "title_en": "New2"}), encoding="utf-8")
         self.assertNotEqual(h(), third)   # auch der englische Titel gehört zur Prüfsumme
 
-    def test_manifest_ohne_titel_ist_von_vor_0_4_und_hat_keine_aktionen_in_info(self):
-        self.assertEqual({a["name"]: a["actions"] for a in self.info()["addons"]}, {"fake": []})   # MANIFEST: keine Aktion mit title
-        before = self.req("GET", "/status")[1]["info"]
-        self.assertEqual(self.req("POST", "/fake/echo")[0], 200)                                      # aufrufbar bleibt sie
-        (self.addons / "fake" / "addon.json").write_text(json.dumps({**MANIFEST, "actions": {"echo": {"title": "Echo"}, "late": {}}}), encoding="utf-8")
-        self.assertEqual(self.info()["addons"][0]["actions"], [{"name": "echo", "title": "Echo"}, {"name": "late", "title": "late"}])
-        self.assertNotEqual(self.req("GET", "/status")[1]["info"], before)   # nach dem Aktualisieren des Add-ons holt HA /info neu
+    def test_aktionen_ohne_title_stehen_mit_dem_namen_in_info(self):
+        names = ["echo", "late", "garbage", "stumm", "user", "geheim"]
+        want = [{"name": n, "title": n, **({"auth": "challenge"} if n == "geheim" else {})} for n in names]
+        self.assertEqual(self.info()["addons"][0]["actions"], want)
+
+    def test_info_auth_an_der_auswahl_nur_bei_versteckter_challenge_aktion(self):
+        sel = lambda n: {"action": n, "arg": "a", "options": "o", "value": "v"}
+        self.write_addon(self.addons / "wahl", {**MANIFEST, "actions": {"zu": {"hidden": True, "auth": "challenge"}, "offen": {"hidden": True}, "sichtbar": {"auth": "challenge"}},
+                                                 "selects": [sel("zu"), sel("offen"), sel("sichtbar")]})
+        a = {x["name"]: x for x in self.info()["addons"]}["wahl"]
+        self.assertEqual([s.get("auth") for s in a["selects"]], ["challenge", None, None])
+
+    def test_status_bleibt_gueltiges_json_bei_kaputten_zahlen(self):
+        def status(raw):
+            c = self.config()
+            c["addons"]["fake"]["farbe"] = "zahl:" + raw
+            self.config(c)
+            return self.req("GET", "/status")[1]["addons"]["fake"]   # req() liest die Antwort als JSON
+        for raw in ("007", "1.2.3", "1.", "5-3", "1e", "1e+", "-", ".5", "+1", "-01"):
+            self.assertEqual(status(raw).get("error"), "addon_failed", raw)
+        for raw in ("0", "-0", "10", "1.5", "-1.5e-3", "1E+2"):
+            self.assertEqual(status(raw).get("zahl"), json.loads(raw), raw)
+
+    def test_grund_wird_bei_aenderung_erneut_gemeldet(self):
+        self.write_addon(self.addons / "neu", {**MANIFEST, "actions": {"setup": {}}})
+        f = self.addons / "neu" / "addon.json"
+        for actions, reason in (({"setup": {}}, "Aktion 'setup', Name ist reserviert"), ({"status": {}}, "Aktion 'status', Name ist reserviert"),
+                                ({"los": {"rate_limit": 1.5}}, "Aktion 'los', rate_limit")):
+            f.write_text(json.dumps({**MANIFEST, "actions": actions}), encoding="utf-8")
+            for _ in range(2):
+                self.assertNotIn("neu", self.req("GET", "/status")[1]["addons"])
+            self.assertEqual(self.log().count(f"addon.json von 'neu': {reason}"), 1, self.log())
+        self.assertEqual(self.req("POST", "/neu/setup")[0], 404)
+
+    def test_enabled_ohne_ja_nein_gilt_ueberall_als_aus(self):
+        c = self.config()
+        c["addons"]["fake"]["enabled"] = "nein"
+        self.config(c)
+        self.assertFalse(self.req("GET", "/status")[1]["addons"]["fake"]["enabled"])
+        self.assertFalse(self.info()["addons"][0]["enabled"])
+        self.assertEqual(self.req("POST", "/fake/echo"), (403, {"error": "disabled"}))
+
+    def test_aus_unter_plugins_gilt_auch_neben_addons(self):
+        for addons, plugins in (({"fake": {"enabled": True}}, {"fake": {"enabled": False}}), ({"fake": {"enabled": False}}, {"fake": {"enabled": True}}),
+                                ({"fake": 5}, {"fake": {"enabled": False}}), (7, {"fake": {"enabled": False}})):
+            c = self.config()
+            c["addons"], c["plugins"] = addons, plugins
+            self.config(c)
+            self.assertEqual(self.req("POST", "/fake/echo"), (403, {"error": "disabled"}), (addons, plugins))
+        for addons, plugins in (({"fake": {"enabled": False}}, 5), ({"fake": {"enabled": False}}, {"fake": 5})):
+            c = self.config()
+            c["addons"], c["plugins"] = addons, plugins
+            self.config(c)
+            self.assertEqual(self.req("POST", "/fake/echo"), (403, {"error": "disabled"}), (addons, plugins))
 
     def test_kaputtes_manifest_wird_uebersprungen(self):
         d = self.addons / "kaputt"
@@ -871,7 +1015,7 @@ class Native(unittest.TestCase):
         for n, raw in enumerate((b'{"exe": "fake.exe", "title": "\xff"}', b'{"exe": ', b'{"exe": "fake.exe", "title": "\xc3\x28"}')):
             (d / "addon.json").write_bytes(raw)
             self.assertEqual([a["name"] for a in self.info()["addons"]], ["fake"], raw)
-            self.assertNotIn("kaputt", self.req("GET", "/status")[1]["plugins"])
+            self.assertNotIn("kaputt", self.req("GET", "/status")[1]["addons"])
         self.assertEqual(self.log().count("addon.json von 'kaputt'"), 1)   # einmal gemeldet, nicht bei jeder Anfrage
         (d / "addon.json").write_text(json.dumps(MANIFEST), encoding="utf-8")
         self.assertEqual([a["name"] for a in self.info()["addons"]], ["fake", "kaputt"])
@@ -885,7 +1029,7 @@ class Native(unittest.TestCase):
         (d / "addon.json").write_bytes(manifest.read_bytes())
         shutil.copy(self.fake, d / "power.exe")   # die Attrappe beendet sich bei "lock" sofort
         c = self.config()
-        c["plugins"]["power"] = {"enabled": True}
+        c["addons"]["power"] = {"enabled": True}
         self.config(c)
         lock = [x for a in self.info()["addons"] if a["name"] == "power" for x in a["actions"] if x["name"] == "lock"]
         self.assertEqual(lock, [{"name": "lock", "title": "Sperren", "title_en": "Lock", "icon": "mdi:lock"}])
@@ -894,7 +1038,7 @@ class Native(unittest.TestCase):
 
     def test_exe_nur_im_eigenen_ordner(self):
         self.write_addon(self.addons / "boese", {**MANIFEST, "exe": "..\\fake\\fake.exe"})
-        self.assertNotIn("boese", self.req("GET", "/status")[1]["plugins"])
+        self.assertNotIn("boese", self.req("GET", "/status")[1]["addons"])
 
     # ---------------------------------------------------------------- Meldungen an Home Assistant
     WEBHOOK = "0123456789abcdef" * 4
@@ -1022,7 +1166,7 @@ class Native(unittest.TestCase):
         self.addCleanup(game.kill)
         r = self.receiver()
         self.subscribe(r.port)
-        running = lambda: self.req("GET", "/status")[1]["plugins"]["spiel"]["running"]
+        running = lambda: self.req("GET", "/status")[1]["addons"]["spiel"]["running"]
         self.assertTrue(self.wait_for(running))
         for _ in range(3):   # mehrere Abfragen beobachten das Programm nur einmal
             self.assertTrue(running())

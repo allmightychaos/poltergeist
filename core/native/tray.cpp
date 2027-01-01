@@ -38,7 +38,7 @@ static bool configured(const Addon& a) {
     Json j;
     if (a.manifest.str("setup_again").empty() || a.manifest.str("setup_file").empty()
         || !read_file(data_dir() + L"\\public\\settings.json", text) || !Json::parse(text, j)) return false;
-    const Json *p = j.find("plugins"), *s = p ? p->find(a.name) : nullptr, *todo = s ? s->find("todo") : nullptr;
+    const Json *p = j.find("addons"), *s = p ? p->find(a.name) : nullptr, *todo = s ? s->find("todo") : nullptr;
     return todo && todo->type == Json::Bool && !todo->b;
 }
 

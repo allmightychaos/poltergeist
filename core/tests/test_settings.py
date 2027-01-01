@@ -140,7 +140,7 @@ ADDONS = {
 def config():
     return {"host": "127.0.0.1", "port": 8798, "token": "T0ken-XYZ", "secret": "S3cret-XYZ", "ha_ip": "192.168.1.10", "nonce_ttl": 30,
             "aliases": {"/unlock": "/unlock/unlock"}, "eigenes": 0.5, "unbekannt": [1, {"a": 2}],
-            "plugins": {"aaa": {"enabled": True, "an": True, "text": "x", "num": 5, "dez": 0.5, "datei": "C:\\a.exe", "versteckt": "v", "frei": [1]},
+            "addons": {"aaa": {"enabled": True, "an": True, "text": "x", "num": 5, "dez": 0.5, "datei": "C:\\a.exe", "versteckt": "v", "frei": [1]},
                         "bbb": {"enabled": False, "pin_file": "PINDATEI"}, "ccc": {"enabled": False, "zahl": 3},
                         "weg": {"enabled": True, "foo": 1}}}
 
@@ -340,7 +340,7 @@ class Settings(unittest.TestCase):
         self.click(w, box(1))
         self.save(w)
         self.exits(p)
-        self.assertTrue(self.read()["plugins"]["bbb"]["enabled"])
+        self.assertTrue(self.read()["addons"]["bbb"]["enabled"])
 
     # ---------------------------------------------------------------- Speichern
     def test_nur_geaenderte_werte_werden_gespeichert(self):
@@ -358,29 +358,29 @@ class Settings(unittest.TestCase):
         self.assertIn('"num": 7,', raw)
         self.assertIn('"dez": 0.25', raw)
         want = json.loads(json.dumps(self.orig))
-        want["plugins"]["ccc"]["enabled"] = True
-        want["plugins"]["aaa"].update(an=False, num=7, dez=0.25, text='ä ö "q"', datei="C:\\Spiel\\Gw2-64.exe")
+        want["addons"]["ccc"]["enabled"] = True
+        want["addons"]["aaa"].update(an=False, num=7, dez=0.25, text='ä ö "q"', datei="C:\\Spiel\\Gw2-64.exe")
         got = self.read()
         self.assertEqual(got, want)
         self.assertEqual(list(got), list(self.orig))                                   # Reihenfolge der Schlüssel
-        self.assertEqual({k: list(v) for k, v in got["plugins"].items()}, {k: list(v) for k, v in self.orig["plugins"].items()})
-        self.assertIsInstance(got["plugins"]["aaa"]["num"], int)
+        self.assertEqual({k: list(v) for k, v in got["addons"].items()}, {k: list(v) for k, v in self.orig["addons"].items()})
+        self.assertIsInstance(got["addons"]["aaa"]["num"], int)
         self.assertEqual((got["token"], got["secret"]), ("T0ken-XYZ", "S3cret-XYZ"))
 
     def test_parallele_aenderung_bleibt_erhalten(self):
         p, w = self.launch()
         c = self.read()   # der Host füllt Standardwerte, die Einrichtung schaltet ein, jemand ändert den Text von Hand
         c["token"] = "neu"
-        c["plugins"]["bbb"]["enabled"] = True
-        c["plugins"]["aaa"]["text"] = "extern"
-        c["plugins"]["aaa"]["num"] = 8
-        c["plugins"]["neu"] = {"enabled": True}
+        c["addons"]["bbb"]["enabled"] = True
+        c["addons"]["aaa"]["text"] = "extern"
+        c["addons"]["aaa"]["num"] = 8
+        c["addons"]["neu"] = {"enabled": True}
         c["spaeter"] = 1
         self.save_config(c)
         set_text(children(w)[box(0, 4)], "0.75")   # nur dies ändert der Nutzer
         self.save(w)
         self.exits(p)
-        c["plugins"]["aaa"]["dez"] = 0.75
+        c["addons"]["aaa"]["dez"] = 0.75
         self.assertEqual(self.read(), c)
 
     def test_umgebende_anfuehrungszeichen_beim_dateipfad_fallen_weg(self):
@@ -389,20 +389,20 @@ class Settings(unittest.TestCase):
         set_text(children(w)[box(0, 2)], '"bleibt"')   # nur Dateifelder
         self.save(w)
         self.exits(p)
-        got = self.read()["plugins"]["aaa"]
+        got = self.read()["addons"]["aaa"]
         self.assertEqual((got["datei"], got["text"]), ("C:\\Spiel mit Leerzeichen\\Gw2-64.exe", '"bleibt"'))
 
     def test_unberuehrter_alter_wert_ausser_grenzen_blockiert_nicht(self):
         c = self.read()
-        c["plugins"]["aaa"]["num"] = 50      # von Hand gesetzt, erlaubt wäre 1 bis 9
-        c["plugins"]["aaa"]["dez"] = 7.5
+        c["addons"]["aaa"]["num"] = 50      # von Hand gesetzt, erlaubt wäre 1 bis 9
+        c["addons"]["aaa"]["dez"] = 7.5
         c["ha_ip"] = "kein.IP"
         self.save_config(c)
         p, w = self.launch()
         set_text(children(w)[box(0, 2)], "neu")
         self.save(w)
         self.exits(p)
-        c["plugins"]["aaa"]["text"] = "neu"
+        c["addons"]["aaa"]["text"] = "neu"
         self.assertEqual(self.read(), c)
 
     def test_addon_ohne_defaults_hat_sein_kaestchen(self):
@@ -413,7 +413,7 @@ class Settings(unittest.TestCase):
         self.click(w, box(3))
         self.save(w)
         self.exits(p)
-        self.assertFalse(self.read()["plugins"]["zzz"]["enabled"])
+        self.assertFalse(self.read()["addons"]["zzz"]["enabled"])
 
     def hold_lock(self):   # wie ein anderes Programm, das gerade config.json ändert
         h = k.CreateFileW(str(self.data / "config.lock"), 0x40010000, 0, None, 4, 0x04000000, None)
@@ -425,7 +425,7 @@ class Settings(unittest.TestCase):
         p, w = self.launch()
         h = self.hold_lock()
         c = self.read()
-        c["plugins"]["bbb"]["enabled"] = True
+        c["addons"]["bbb"]["enabled"] = True
         c["spaeter"] = 1
         self.save_config(c)
         set_text(children(w)[box(0, 2)], "ich")
@@ -437,7 +437,7 @@ class Settings(unittest.TestCase):
         self.save_config(c)
         k.CloseHandle(h)
         self.exits(p)
-        c["plugins"]["aaa"]["text"] = "ich"
+        c["addons"]["aaa"]["text"] = "ich"
         self.assertEqual(self.read(), c)
         self.assertFalse((self.data / "config.lock").exists())
 
@@ -472,7 +472,7 @@ class Settings(unittest.TestCase):
             k.CloseHandle(h)
         self.save(w)   # das Fenster ist noch bedienbar: jetzt klappt es
         self.exits(p)
-        self.assertEqual(self.read()["plugins"]["aaa"]["text"], "ich")
+        self.assertEqual(self.read()["addons"]["aaa"]["text"], "ich")
 
     def test_ip_aenderung_wird_mit_data_gespeichert(self):
         p, w = self.launch()
@@ -908,8 +908,8 @@ class Uebergabe(Settings.__bases__[0]):
     def publish_by_hand(self, **view):   # wie der Host: nur die nicht geheimen Werte
         (self.data / "public").mkdir(exist_ok=True)
         c = self.read()
-        plugins = {n: {**{k: v for k, v in c["plugins"][n].items() if k != "pin_file"}, "todo": n == "bbb"} for n in ADDONS}
-        (self.data / "public" / "settings.json").write_text(json.dumps({"ha_ip": "192.168.1.77", "update_check": "weekly", "plugins": plugins, **view}))
+        confs = {n: {**{k: v for k, v in c["addons"][n].items() if k != "pin_file"}, "todo": n == "bbb"} for n in ADDONS}
+        (self.data / "public" / "settings.json").write_text(json.dumps({"ha_ip": "192.168.1.77", "update_check": "weekly", "addons": confs, **view}))
 
     def window(self, cls="Poltergeist.Settings", args=("--settings",)):
         si = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=4)
@@ -926,24 +926,24 @@ class Uebergabe(Settings.__bases__[0]):
 
     def test_apply_gueltige_aenderungen(self):
         ch = {"ha_ip": "192.168.1.20", "update_check": "off",
-              "plugins": {"aaa": {"an": False, "num": 9, "dez": 0.25, "text": "neu", "datei": "D:\\x y.exe"}, "ccc": {"enabled": True}}}
+              "addons": {"aaa": {"an": False, "num": 9, "dez": 0.25, "text": "neu", "datei": "D:\\x y.exe"}, "ccc": {"enabled": True}}}
         self.assertEqual(self.run_exe("--apply", as_arg(ch)), 0)
         want = json.loads(json.dumps(self.orig))
         want.update(ha_ip="192.168.1.20", update_check="off")
-        want["plugins"]["aaa"].update(ch["plugins"]["aaa"])
-        want["plugins"]["ccc"]["enabled"] = True
+        want["addons"]["aaa"].update(ch["addons"]["aaa"])
+        want["addons"]["ccc"]["enabled"] = True
         self.assertEqual(self.read(), want)
 
     def test_apply_ungueltiges_wird_ganz_verworfen(self):
         good = {"ha_ip": "192.168.1.20"}
         bad = [{}, [], {"token": "x"}, {"secret": "x"}, {"port": 1}, {"ha_ip": "kein.ip"}, {"ha_ip": "192.168.1.1\u0000 x"},
-               {"ha_ip": "192.168.1.1 remoteip=any"}, {"update_check": "hourly"}, {"update_url": "http://x"}, {"plugins": []},
-               {"plugins": {"weg": {"enabled": True}}}, {"plugins": {"..": {"enabled": True}}}, {"plugins": {"aaa": 1}},
-               {"plugins": {"aaa": {"enabled": "true"}}}, {"plugins": {"aaa": {"versteckt": "x"}}}, {"plugins": {"aaa": {"frei": []}}},
-               {"plugins": {"bbb": {"pin_file": "C:\\x"}}}, {"plugins": {"bbb": {"enabled": True}}},   # noch nicht eingerichtet
-               {"plugins": {"aaa": {"num": 10}}}, {"plugins": {"aaa": {"num": 0}}}, {"plugins": {"aaa": {"num": 1.5}}},
-               {"plugins": {"aaa": {"num": "5"}}}, {"plugins": {"aaa": {"dez": 2}}}, {"plugins": {"aaa": {"text": "a\nb"}}},
-               {"plugins": {"aaa": {"text": "x" * 4097}}}, {"plugins": {"aaa": {"an": 1}}}]
+               {"ha_ip": "192.168.1.1 remoteip=any"}, {"update_check": "hourly"}, {"update_url": "http://x"}, {"addons": []},
+               {"addons": {"weg": {"enabled": True}}}, {"addons": {"..": {"enabled": True}}}, {"addons": {"aaa": 1}},
+               {"addons": {"aaa": {"enabled": "true"}}}, {"addons": {"aaa": {"versteckt": "x"}}}, {"addons": {"aaa": {"frei": []}}},
+               {"addons": {"bbb": {"pin_file": "C:\\x"}}}, {"addons": {"bbb": {"enabled": True}}},   # noch nicht eingerichtet
+               {"addons": {"aaa": {"num": 10}}}, {"addons": {"aaa": {"num": 0}}}, {"addons": {"aaa": {"num": 1.5}}},
+               {"addons": {"aaa": {"num": "5"}}}, {"addons": {"aaa": {"dez": 2}}}, {"addons": {"aaa": {"text": "a\nb"}}},
+               {"addons": {"aaa": {"text": "x" * 4097}}}, {"addons": {"aaa": {"an": 1}}}]
         before = self.cfg.read_bytes()
         for b in bad:
             ch = {**good, **b} if isinstance(b, dict) and b and "ha_ip" not in b else b   # ein guter Wert daneben hilft nicht
@@ -982,8 +982,8 @@ class Uebergabe(Settings.__bases__[0]):
         self.save(w)
         self.exits(p)
         want = json.loads(json.dumps(self.orig))   # nur das Geänderte: die (abweichende) Adresse der Ansicht wird nicht geschrieben
-        want["plugins"]["aaa"]["text"] = "über apply"
-        want["plugins"]["ccc"]["enabled"] = True
+        want["addons"]["aaa"]["text"] = "über apply"
+        want["addons"]["ccc"]["enabled"] = True
         self.assertEqual(self.read(), want)
         view = (self.data / "public" / "settings.json").read_text(encoding="utf-8")   # nach dem Speichern erneuert
         self.assertIn("über apply", view)

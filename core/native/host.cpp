@@ -1,5 +1,6 @@
 // Host: HTTP über http.sys, Token, Challenge-Response, Rate-Limit, Add-ons. Wartet blockierend, kein Polling.
-//   GET  /status              {"plugins": {name: {"enabled": .., ...}}, "busy": [..], "info": "<16 Hex>", "push": "<16 Hex>" oder ""}
+//   GET  /status              {"addons": {name: {"enabled": .., ...}}, "busy": [..], "info": "<16 Hex>", "push": "<16 Hex>" oder ""}
+//                             "plugins": Kopie von "addons" für Integrationen vor 1.0 und eigene YAML
 //                             info: Prüfsumme von Add-on-Beschreibung und Version; ändert sie sich, holt Home Assistant /info neu
 //   GET  /info                {"id", "name", "version", "mac": [..], "addons": [{"name", "title", "title_en", "enabled", "actions", "sensors", "selects"}]}
 //                             Beschreibung für Home Assistant, startet keinen Add-on-Prozess. id: Hash der MachineGuid, nicht in der Config
@@ -97,6 +98,8 @@ static bool read_fill(const std::vector<Addon>& addons, Json& out, bool& changed
         Guard l(g_lock);
         if (g_cfg.type == Json::Obj && !g_cfg.str("token").empty()) { c = g_cfg; missing = true; log("config.json fehlte, wird wiederhergestellt"); }
     }
+    // Vor "before": die Umbenennung allein schreibt die Datei nicht. Rollt ein Update zurück, fände der alte Host seine Add-on-Einstellungen sonst nicht mehr.
+    plugins_to_addons(c);
     std::string before = c.dump();
     auto def = [&](const char* k, const Json& v) { if (!c.find(k)) c[k] = v; };
     def("host", "0.0.0.0");
@@ -107,9 +110,9 @@ static bool read_fill(const std::vector<Addon>& addons, Json& out, bool& changed
     Json alias = Json::object();
     alias["/unlock"] = "/unlock/unlock";
     def("aliases", alias);
-    def("plugins", Json::object());
+    def("addons", Json::object());
     for (auto& a : addons) {
-        Json& s = c["plugins"][a.name];
+        Json& s = c["addons"][a.name];
         if (s.type != Json::Obj) s = Json::object();
         if (auto d = a.manifest.find("defaults"))
             for (size_t i = 0; i < d->k.size(); i++) if (!s.find(d->k[i])) s[d->k[i]] = d->a[i];
@@ -158,7 +161,7 @@ static void add_vars(Vars& out, const char* prefix, const Json* src) {
 // Einstellungen als SET_<NAME>, Felder aus dem Anfrage-Body als ARG_<NAME>. Token und Geheimnis bekommt ein Add-on nie.
 static Vars make_vars(const Addon& a, const Json* body) {
     Vars v;
-    add_vars(v, "SET_", g_cfg["plugins"].find(a.name));
+    add_vars(v, "SET_", g_cfg["addons"].find(a.name));
     add_vars(v, "ARG_", body);
     v.push_back({ "SET_LOG_FILE", g_cfg.str("child_log_file", narrow(data_dir() + L"\\logs\\child.log")) });
     return v;
@@ -168,8 +171,7 @@ static Reply error(int code, const char* msg) { Reply r; r.code = code; r.body["
 static Reply state(int code, const char* msg) { Reply r; r.code = code; r.body["status"] = msg; return r; }
 
 // Beschreibung für Home Assistant. Nur ausgewählte Felder der Manifeste (nie Standard- oder Einstellungswerte); versteckte Aktionen fehlen.
-// Ein Manifest, in dem keine Aktion einen "title" hat, ist von vor 0.4: seine Aktionen stehen nicht drin (kein kaputter Button in HA).
-// Ein ungültiges Manifest hat scan_addons() schon übersprungen; unerwartete Typen darin werden hier ignoriert.
+// Ein ungültiges Manifest hat scan_addons() schon übersprungen; unerwartete Typen in "sensors" und "selects" werden hier ignoriert.
 static void put(Json& to, const Json& from, const char* key) {
     std::string v = from.str(key);
     if (!v.empty()) to[key] = v;
@@ -182,8 +184,7 @@ static Json describe(const std::vector<Addon>& addons) {
         o["title"] = a.manifest.str("title", a.name);
         put(o, a.manifest, "title_en");
         auto ac = a.manifest.find("actions");
-        bool v04 = ac && std::any_of(ac->a.begin(), ac->a.end(), [](const Json& d) { return d.find("title"); });   // ohne Titel: Manifest vor 0.4
-        if (ac && ac->type == Json::Obj && v04)
+        if (ac)
             for (size_t i = 0; i < ac->k.size(); i++) {
                 const Json& d = ac->a[i];
                 if (d.flag("hidden", false)) continue;
@@ -211,7 +212,10 @@ static Json describe(const std::vector<Addon>& addons) {
                 put(x, d, "title_en");
                 put(x, d, "icon");
                 for (auto f : { "action", "arg", "options", "value" }) put(x, d, f);
-                if (x.find("action") && x.find("arg") && x.find("options") && x.find("value")) selects.a.push_back(std::move(x));
+                if (!x.find("action") || !x.find("arg") || !x.find("options") || !x.find("value")) continue;
+                // eine versteckte Aktion steht nicht in "actions": dann erfährt HA nur hier von der Challenge
+                if (auto act = ac ? ac->find(x.str("action")) : nullptr; act && act->flag("hidden", false) && act->str("auth", "token") != "token") x["auth"] = "challenge";
+                selects.a.push_back(std::move(x));
             }
         o["actions"] = acts;
         if (!sensors.a.empty()) o["sensors"] = sensors;
@@ -224,7 +228,7 @@ static Json describe(const std::vector<Addon>& addons) {
 static std::string info_hash(const std::vector<Addon>& addons) { return sha256(std::string(APP_VERSION) + describe(addons).dump()).substr(0, 16); }
 
 static Reply status(const std::vector<Addon>& addons, const std::string& ip) {
-    Json plugins = Json::object(), busy = Json::array();
+    Json states = Json::object(), busy = Json::array();
     std::vector<Process> running = processes();   // einmal je Anfrage
     for (auto& a : addons) {
         Json info = Json::object();
@@ -232,7 +236,7 @@ static Reply status(const std::vector<Addon>& addons, const std::string& ip) {
         bool enabled;
         {
             Guard l(g_lock);
-            enabled = g_cfg["plugins"][a.name].flag("enabled", true);
+            enabled = g_cfg["addons"][a.name].flag("enabled", false);
             vars = make_vars(a, nullptr);
         }
         info["enabled"] = enabled;
@@ -256,13 +260,15 @@ static Reply status(const std::vector<Addon>& addons, const std::string& ip) {
                 if (s.code == 200) { Guard l(g_lock); g_status_cache[a.name] = s.body; }
             }
         }
-        plugins[a.name] = info;
+        info["enabled"] = enabled;   // Felder aus "status" und vom status_command überschreiben das nicht
+        states[a.name] = info;
     }
     Guard l(g_lock);
     for (auto& b : g_busy) busy.a.push_back(b);
     Reply r;
     r.code = 200;
-    r.body["plugins"] = plugins;
+    r.body["addons"] = states;
+    r.body["plugins"] = states;   // Kopie für Integrationen vor 1.0 und eigene YAML
     r.body["busy"] = busy;
     r.body["info"] = info_hash(addons);
     r.body["push"] = notify_push(ip);   // nur für die Adresse, die angemeldet hat
@@ -306,7 +312,7 @@ static Reply info(const std::vector<Addon>& addons) {
     Json list = describe(addons);
     for (size_t i = 0; i < addons.size(); i++) {
         Guard l(g_lock);
-        list.a[i]["enabled"] = g_cfg["plugins"][addons[i].name].flag("enabled", false);
+        list.a[i]["enabled"] = g_cfg["addons"][addons[i].name].flag("enabled", false);
     }
     wchar_t pc[MAX_COMPUTERNAME_LENGTH + 1];
     DWORD n = MAX_COMPUTERNAME_LENGTH + 1;
@@ -335,7 +341,7 @@ static Reply action(const Addon& a, const std::string& name, const Json& body, c
             log(ip + " " + key + " abgewiesen: Update läuft");
             return error(409, "updating");
         }
-        if (!g_cfg["plugins"][a.name].flag("enabled", false)) {
+        if (!g_cfg["addons"][a.name].flag("enabled", false)) {
             log(ip + " " + key + " abgewiesen: Add-on ist aus (enabled=false)");
             return error(403, "disabled");
         }
@@ -394,14 +400,14 @@ static void respond(HANDLE q, HTTP_REQUEST_ID id, const Reply& r) {
     HttpSendHttpResponse(q, id, 0, &resp, nullptr, nullptr, nullptr, 0, nullptr, nullptr);
 }
 
-static Json read_body(HANDLE q, HTTP_REQUEST_ID id) {
+// false = kein JSON-Objekt in gültigem UTF-8 oder über 4096 Bytes; ein leerer Body ist ein leeres Objekt
+static bool read_body(HANDLE q, HTTP_REQUEST_ID id, Json& out) {
     std::string text;
     char buf[1024];
     ULONG n;
     while (text.size() <= 4096 && HttpReceiveRequestEntityBody(q, id, 0, buf, sizeof buf, &n, nullptr) == NO_ERROR) text.append(buf, n);
-    Json j;
-    if (text.size() > 4096 || !Json::parse(text, j) || j.type != Json::Obj) j = Json::object();
-    return j;
+    out = Json::object();
+    return text.empty() || (text.size() <= 4096 && Json::parse(text, out) && out.type == Json::Obj);
 }
 
 static Reply handle(HANDLE q, const Request& rq) {   // der Token ist hier schon geprüft
@@ -415,7 +421,9 @@ static Reply handle(HANDLE q, const Request& rq) {   // der Token ist hier schon
         r.body["nonce"] = g_nonce;
         return r;
     }
-    if (rq.verb == HttpVerbPOST && rq.path == "/subscribe") return notify_subscribe(rq.ip, read_body(q, rq.id));   // kein Add-on heißt so: Aktionen haben immer einen zweiten Pfadteil
+    Json body;
+    if (rq.verb == HttpVerbPOST && rq.path == "/subscribe")   // kein Add-on heißt so: Aktionen haben immer einen zweiten Pfadteil
+        return read_body(q, rq.id, body) ? notify_subscribe(rq.ip, body) : error(400, "bad_request");
     if (rq.verb == HttpVerbPOST && rq.path == "/update/install") return update_install(rq.ip, false);   // wie /subscribe: ein Add-on "update" ist so nicht erreichbar
     auto addons = scan_addons();
     {
@@ -427,7 +435,8 @@ static Reply handle(HANDLE q, const Request& rq) {   // der Token ist hier schon
     size_t sep = rq.path.find('/', 1);
     if (rq.verb == HttpVerbPOST && sep != std::string::npos)
         for (auto& a : addons)
-            if (rq.path.substr(1, sep - 1) == a.name) return action(a, rq.path.substr(sep + 1), read_body(q, rq.id), rq.ip);
+            if (rq.path.substr(1, sep - 1) == a.name)
+                return read_body(q, rq.id, body) ? action(a, rq.path.substr(sep + 1), body, rq.ip) : error(400, "bad_request");
     return error(404, "not found");
 }
 
@@ -555,7 +564,7 @@ int setup_addon(const std::string& name) {
         if (!lk) return 2;
         bool ok = load_config(addons, true);   // könnte sich inzwischen geändert haben
         if (ok) {
-            g_cfg["plugins"][name]["enabled"] = true;
+            g_cfg["addons"][name]["enabled"] = true;
             ok = write_file(data_dir() + L"\\config.json", g_cfg.dump(2));
         }
         unlock_config(lk);

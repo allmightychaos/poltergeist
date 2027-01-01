@@ -1,7 +1,8 @@
 #include "app.h"
 #include <algorithm>
 #include <mutex>
-#include <set>
+#include <map>
+#include <utility>
 
 static std::wstring g_data, g_log;
 static std::mutex g_log_lock;
@@ -127,6 +128,29 @@ UINT_PTR data_tag() {   // je Datenordner ein eigenes Fenster: mit --data stört
     return (UINT_PTR)h;
 }
 
+// Was an einem Manifest nicht stimmt ("" = in Ordnung). Ab 1.0 steht das Format fest, deshalb streng; unbekannte Felder bleiben erlaubt.
+static std::string manifest_error(const Json& m) {
+    if (m.type != Json::Obj) return "es ist kein Objekt";
+    std::string exe = m.str("exe");
+    if (exe.empty() || exe.find_first_of("\\/:\"") != std::string::npos) return "exe fehlt oder ist kein Dateiname ohne Pfad";   // nur eine exe im eigenen Ordner
+    const Json* acts = m.find("actions");
+    if (!acts) return "";
+    if (acts->type != Json::Obj) return "actions muss ein Objekt sein";
+    for (size_t i = 0; i < acts->k.size(); i++) {
+        const Json& d = acts->a[i];
+        std::string at = "Aktion '" + acts->k[i] + "', ";
+        auto either = [&](const char* k, const char* x, const char* y) { auto v = d.find(k); return !v || (v->type == Json::Str && (v->s == x || v->s == y)); };
+        if (!simple_name(acts->k[i])) return at + "Name darf nur a-z 0-9 _ - enthalten (höchstens 32)";
+        if (acts->k[i] == "setup" || acts->k[i] == "status") return at + "Name ist reserviert";   // sonst übers Netz als SYSTEM startbar
+        if (d.type != Json::Obj) return at + "muss ein Objekt sein";
+        if (!either("run_as", "system", "user")) return at + "run_as muss \"system\" oder \"user\" sein";
+        if (!either("auth", "token", "challenge")) return at + "auth muss \"token\" oder \"challenge\" sein";
+        if (auto v = d.find("rate_limit"); v && (v->type != Json::Num || v->s.find_first_not_of("0123456789") != std::string::npos)) return at + "rate_limit muss eine ganze Zahl ab 0 sein";
+        if (auto v = d.find("hidden"); v && v->type != Json::Bool) return at + "hidden muss true oder false sein";
+    }
+    return "";
+}
+
 std::vector<Addon> scan_addons() {
     std::vector<Addon> out;
     WIN32_FIND_DATAW f;
@@ -138,18 +162,17 @@ std::vector<Addon> scan_addons() {
         a.name = narrow(f.cFileName);
         a.dir = addons_dir() + L"\\" + f.cFileName;
         std::string text;
-        if (!simple_name(a.name) || !read_file(a.dir + L"\\addon.json", text)) continue;
-        bool valid = Json::parse(text, a.manifest);
-        {   // ein kaputtes Manifest überspringt nur dieses Add-on; gemeldet wird es einmal, nicht bei jeder Anfrage
-            static std::set<std::string> broken;
+        if (f.cFileName[0] == L'.' || !read_file(a.dir + L"\\addon.json", text)) continue;   // mit Punkt: Arbeitsordner (.update-alt, .auspacken, .alt)
+        std::string why = !simple_name(a.name) ? "Ordnername darf nur a-z 0-9 _ - enthalten (höchstens 32)"
+                        : !Json::parse(text, a.manifest) ? "kein gültiges JSON (UTF-8)" : manifest_error(a.manifest);
+        {   // ein fehlerhaftes Add-on wird nur übersprungen; gemeldet wird einmal je Grund, nicht bei jeder Anfrage
+            static std::map<std::string, std::string> broken;
             static std::mutex broken_lock;
             std::lock_guard<std::mutex> l(broken_lock);
-            if (valid) broken.erase(a.name);
-            else if (broken.insert(a.name).second) log("FEHLER: addon.json von '" + a.name + "' ist kein gültiges JSON (UTF-8), Add-on übersprungen");
+            if (why.empty()) broken.erase(a.name);
+            else if (std::exchange(broken[a.name], why) != why) log("FEHLER: addon.json von '" + a.name + "': " + why + ", Add-on übersprungen");
         }
-        if (!valid) continue;
-        std::string exe = a.manifest.str("exe");
-        if (exe.empty() || exe.find_first_of("\\/:\"") != std::string::npos) continue;   // nur eine exe im eigenen Ordner
+        if (!why.empty()) continue;
         out.push_back(std::move(a));
     } while (FindNextFileW(h, &f));
     FindClose(h);

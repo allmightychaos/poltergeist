@@ -413,16 +413,16 @@ static int build(const std::vector<Addon>& addons, const Json& cfg) {
     }
     for (size_t i = 0; i < addons.size(); i++) {
         const Addon& a = addons[i];
-        const Json* plug = cfg.find("plugins") ? cfg.find("plugins")->find(a.name) : nullptr;
+        const Json* conf = cfg.find("addons") ? cfg.find("addons")->find(a.name) : nullptr;
         static const Json none = Json::object();
         const Json* def = a.manifest.find("defaults");   // ohne "defaults" gibt es nur den Schalter
         if (!def) def = &none;
-        if (!plug) continue;
+        if (!conf) continue;
         int base = ID_ADDON + 100 * (int)i;
         std::wstring title = mtext(a.manifest, "title", a.name);
-        bool todo = g_public ? plug->flag("todo", false) : needs_setup(a, plug);
+        bool todo = g_public ? conf->flag("todo", false) : needs_setup(a, conf);
         if (todo) title += T(L" (erst über das Tray einrichten)", L" (set up from the tray icon first)");
-        bool on = plug->flag("enabled", false);
+        bool on = conf->flag("enabled", false);
         card_begin();
         HWND c = toggle(title, base, addon_icon(a.name));
         SendMessageW(c, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -435,7 +435,7 @@ static int build(const std::vector<Addon>& addons, const Json& cfg) {
             std::string key = s.str("key");
             const Json* dv = def->find(key);
             if (!dv || dv->type == Json::Null || dv->type == Json::Arr || dv->type == Json::Obj) continue;
-            const Json* cur = plug->find(key);
+            const Json* cur = conf->find(key);
             if (!cur || cur->type != dv->type) cur = dv;
             std::wstring text = mtext(s, "label", key), first = cur->type == Json::Bool ? (cur->b ? L"1" : L"0") : widen(cur->s);
             int id = base + 1 + j++;
@@ -617,7 +617,7 @@ static void save(HWND w) {
         if (!changed[i]) continue;
         std::wstring v = value(f);
         if (f.addon.empty()) { ch["ha_ip"] = narrow(v); continue; }
-        Json& s = ch["plugins"][f.addon];
+        Json& s = ch["addons"][f.addon];
         if (f.kind == Json::Bool) s[f.key] = Json(v == L"1");
         else if (f.kind == Json::Num) { Json n; n.type = Json::Num; n.s = nums[i]; s[f.key] = n; }
         else s[f.key] = Json(narrow(v));
