@@ -3,7 +3,7 @@
 **Status:** Nativ in C++ (`native/`). Umschalten über die Auswahl in Home Assistant ist auf dem PC bestätigt.
 
 - `POST /powerplan/set` mit `{"plan": "high"}` → `200 {"status": "ok", "active": "high"}`, unbekannter Plan → `400` mit der Liste.
-- `GET /status` → `plugins.powerplan`: `active` und `plans` (`id`, `name`).
+- `GET /status` → `addons.powerplan`: `active` und `plans` (`id`, `name`).
 
 Kurznamen: `high` (Höchstleistung), `balanced` (Ausbalanciert), `saver` (Energiesparmodus). Eigene Pläne über ihre GUID.
 Einzige Einstellung: `enabled` (Standard `true`).
@@ -30,7 +30,7 @@ rest:
     sensor:
       - name: PC Energieplan
         unique_id: poltergeist_powerplan_active
-        value_template: "{{ value_json.plugins.powerplan.active }}"
+        value_template: "{{ value_json.addons.powerplan.active }}"
 
 template:
   - select:
