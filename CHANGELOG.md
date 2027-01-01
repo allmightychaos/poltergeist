@@ -4,6 +4,19 @@
 >
 > Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
+## 0.9.1 – 2027-01-01
+
+Vorbereitung auf 1.0: Ab dann bleibt die Schnittstelle für Add-ons und Home Assistant stabil.
+
+- Der Abschnitt `plugins` in `config.json` und in `GET /status` heißt jetzt `addons`. Alte Configs gelten weiter, in der Datei steht der neue Name erst nach dem nächsten Speichern. `/status` liefert `plugins` weiter als Kopie, ältere Integrationen und eigene YAML laufen unverändert.
+- Steht ein Add-on in beiden Abschnitten, gilt `addons`; in einem der beiden ausgeschaltet bleibt es aus.
+- Neue Anleitung für eigene Add-ons auf Englisch (`core/ADDONS.md`) mit einer Vorlage zum Kopieren (`core/addon-template`).
+- Fehlerhafte `addon.json` werden strenger geprüft: Ein Add-on mit falschem `run_as`, `auth`, `rate_limit`, `hidden` oder Aktionsnamen wird übersprungen, der Grund steht im Log. Bisher lief ein Tippfehler bei `run_as` unbemerkt mit SYSTEM-Rechten. `setup` und `status` sind als Aktionsnamen nicht mehr erlaubt.
+- Ein ungültiger Body ergibt `400 bad_request`, statt dass die Aktion ohne Angaben startet. Ein leerer Body bleibt erlaubt.
+- Ein Add-on mit einer ungültigen Zahl in seiner Antwort macht `/status` nicht mehr für alle unlesbar. Für `config.json` gilt dieselbe Prüfung: Zahlen wie `007` sind dort ungültig.
+- Aktionen ohne `title` erscheinen in Home Assistant mit dem Namen der Aktion.
+- Version 0.9.1.
+
 ## 0.9.0 – 2026-12-29
 
 - **Add-on `gw2` in C++ statt Python:** Die Zip ist 0,16 statt 72 MB groß, die Suche auf dem Bildschirm rund sechsmal so schnell.

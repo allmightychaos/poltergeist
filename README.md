@@ -71,14 +71,14 @@ If you decide to trust it, add an exception **only for the two files** `Polterge
 - The connection is plain **HTTP inside your home network**, not encrypted. Someone who can read that traffic sees the token (but never the PIN or the secret for unlocking).
 - The PIN is encrypted with Windows DPAPI, readable only by SYSTEM and administrators, and **never goes over the network**. Only one PIN attempt per trigger, no retries (a wrong PIN counts for Windows Hello).
 - The host runs as SYSTEM from `C:\Program Files\Poltergeist`, which only administrators can change.
-- Kill switch: set `plugins.unlock.enabled` to `false` in `C:\ProgramData\Poltergeist\config.json`, or use "Quit Poltergeist" in the tray.
+- Kill switch: set `addons.unlock.enabled` to `false` in `C:\ProgramData\Poltergeist\config.json` (in a config from before 1.0 the section is called `plugins` until the next save), or use "Quit Poltergeist" in the tray.
 
 </details>
 
 <details>
 <summary>Write your own add-on</summary>
 
-An add-on is a folder with an `addon.json` and an exe (any language), shipped as a zip. The exe is called with the action name, answers with `<HTTP code> <JSON>` on its first stdout line, and gets its settings as environment variables. The full format is in [core/README.md](core/README.md#add-ons-schreiben) (German). Labels shown in the English interface come from optional `_en` fields (`title_en`, `setup_en`, `setup_again_en`, `label_en`); without them the German text is shown.
+An add-on is a folder with an `addon.json` and an exe (any language), shipped as a zip. The exe is called with the action name, answers with `<HTTP code> <JSON>` on its first stdout line, and gets its settings as environment variables. The full format is in [core/ADDONS.md](core/ADDONS.md). Labels shown in the English interface come from optional `_en` fields (`title_en`, `setup_en`, `setup_again_en`, `label_en`); without them the German text is shown.
 
 </details>
 

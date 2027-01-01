@@ -73,14 +73,14 @@ Wenn du dich entscheidest, ihr zu vertrauen, nimm eine Ausnahme **nur für die z
 - Die Verbindung ist unverschlüsseltes **HTTP im Heimnetz**. Wer dort mitlesen kann, sieht das Token (aber nie die PIN oder das Geheimnis fürs Entsperren).
 - Die PIN wird mit Windows DPAPI verschlüsselt, ist nur für SYSTEM und Administratoren lesbar und **geht nie übers Netz**. Pro Auslösung gibt es einen PIN-Versuch, keine Wiederholung (eine falsche PIN zählt für Windows Hello).
 - Der Host läuft als SYSTEM aus `C:\Program Files\Poltergeist`, das nur Administratoren ändern können.
-- Notschalter: `plugins.unlock.enabled` in `C:\ProgramData\Poltergeist\config.json` auf `false` setzen oder im Tray "Poltergeist beenden" wählen.
+- Notschalter: `addons.unlock.enabled` in `C:\ProgramData\Poltergeist\config.json` auf `false` setzen (in einer Config von vor 1.0 heißt der Abschnitt bis zum nächsten Speichern `plugins`) oder im Tray "Poltergeist beenden" wählen.
 
 </details>
 
 <details>
 <summary>Eigenes Add-on schreiben</summary>
 
-Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), verteilt als Zip. Die exe wird mit dem Namen der Aktion aufgerufen, antwortet in der ersten stdout-Zeile mit `<HTTP-Code> <JSON>` und bekommt ihre Einstellungen als Umgebungsvariablen. Das ganze Format steht in [core/README.md](core/README.md#add-ons-schreiben).
+Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), verteilt als Zip. Die exe wird mit dem Namen der Aktion aufgerufen, antwortet in der ersten stdout-Zeile mit `<HTTP-Code> <JSON>` und bekommt ihre Einstellungen als Umgebungsvariablen. Das ganze Format steht in [core/ADDONS.md](core/ADDONS.md) (Englisch).
 
 </details>
 
