@@ -2,6 +2,15 @@
 
 > Dieses Dokument wird KI-gestützt anhand der Änderungen des Autors gepflegt.
 
+## 1.0.0 – 2027-01-01
+
+Ab dieser Version bleibt die Schnittstelle stabil: 1.x ergänzt nur optionale Felder (siehe `core/ADDONS.md`).
+
+- Enthält alle Änderungen von 0.9.1 (unten), das kein eigenes Release bekam.
+- Die Deinstallation mit "Einstellungen löschen" entfernt auch den Registry-Eintrag `HKCU\Software\Poltergeist` (zuletzt gemeldete Update-Version).
+- Oberfläche und Deinstallation auf englischem Windows 11 geprüft; Entsperren und die Windows-Abfrage nach Adminrechten dort nicht.
+- READMEs und Add-on-Dokumentation gekürzt.
+
 ## 0.9.1 – 2027-01-01
 
 Vorbereitung auf 1.0: Ab dann bleibt die Schnittstelle für Add-ons und Home Assistant stabil.
