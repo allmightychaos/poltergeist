@@ -18,7 +18,7 @@ Nicht geprüft: Entsperren aus Kaltstart, aus Standby und bei ausgeschaltetem Mo
 | `build-addon.ps1` | baut `unlock.exe` und packt `unlock.zip` (Visual Studio 2022 mit C++) |
 | `tests/` | Tests für das PIN-Fenster |
 
-## Einstellungen (`config.json`, Abschnitt `plugins.unlock`)
+## Einstellungen (`config.json`, Abschnitt `addons.unlock`)
 
 | Einstellung | Standard | Bedeutung |
 |---|---|---|
@@ -49,5 +49,5 @@ Der Host prüft Token, `enabled`, Rate-Limit (höchstens ein Aufruf pro 60 s, je
 
 - Eine **falsche PIN zählt für Windows Hello**: nicht in Schleifen testen.
 - Die PIN steht nie im Repo, im Log, in der Kommandozeile oder im Netz. Die Datei lesen nur SYSTEM und Administratoren.
-- Kill-Switch: `plugins.unlock.enabled = false` in `C:\ProgramData\Poltergeist\config.json` (wirkt sofort) oder die Aufgabe "Poltergeist" deaktivieren.
+- Kill-Switch: `addons.unlock.enabled = false` in `C:\ProgramData\Poltergeist\config.json` (wirkt sofort; in einer Config von vor 1.0 heißt der Abschnitt bis zum nächsten Speichern `plugins`) oder die Aufgabe "Poltergeist" deaktivieren.
 - Der SYSTEM-Prozess läuft aus `C:\Program Files\Poltergeist` (nur Administratoren beschreibbar), nicht aus dem Sync-Ordner.
