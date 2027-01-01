@@ -16,7 +16,7 @@
 </div>
 
 > [!NOTE]
-> Das Programm (Tray-Menü, Setup, Einstellungen) gibt es auf **Deutsch und Englisch**, je nach Windows-Anzeigesprache des angemeldeten Benutzers (Deutsch → Deutsch, sonst Englisch). Getestet auf Windows 11.
+> Das Programm (Tray-Menü, Setup, Einstellungen) gibt es auf Deutsch und Englisch, je nach Windows-Anzeigesprache des angemeldeten Benutzers (Deutsch → Deutsch, sonst Englisch). Getestet auf Windows 11.
 
 ## Merkmale
 
@@ -30,10 +30,10 @@ Den PC einschalten muss weiterhin Home Assistant (Wake-on-LAN oder Steckdose).
 ## Schnellstart
 
 1. `Poltergeist-Setup.exe` und die gewünschten Add-on-Zips aus den [Releases](https://github.com/allmightychaos/poltergeist/releases) laden. Das Setup öffnen.
-2. Die **lokale IP-Adresse von Home Assistant** eingeben, "Installieren" klicken und die Windows-Abfrage bestätigen. Danach darf nur diese Adresse den PC erreichen.
-3. Tray-Symbol (Geist neben der Uhr) → **"Add-on hinzufügen…"** und die Zips wählen.
-4. Nur für `unlock`: Tray-Symbol → **"Entsperren: PIN hinterlegen…"**. Die echte PIN tippst du selbst an deinem PC ein.
-5. Tray-Symbol → **"Verbindungscode kopieren"** und in der [Home-Assistant-Integration](https://github.com/allmightychaos/poltergeist-ha) einfügen.
+2. Die lokale IP-Adresse von Home Assistant eingeben, "Installieren" klicken und die Windows-Abfrage bestätigen. Danach darf nur diese Adresse den PC erreichen.
+3. Tray-Symbol (Geist neben der Uhr) → "Add-on hinzufügen…" und die Zips wählen.
+4. Nur für `unlock`: Tray-Symbol → "Entsperren: PIN hinterlegen…".
+5. Tray-Symbol → "Verbindungscode kopieren" und in der [Home-Assistant-Integration](https://github.com/allmightychaos/poltergeist-ha) einfügen.
 
 Einstellungen (HA-Adresse, Add-ons ein/aus): Tray-Symbol → "Einstellungen…". Poltergeist prüft einmal am Tag, ob es eine neue Version gibt, und meldet sie im Tray und in Home Assistant; installiert wird nur auf Klick auf "Update installieren" (Releases sind signiert, eine unsignierte oder ältere Datei wird nie installiert). Du kannst auch das neue Setup öffnen, die HA-Adresse bleibt erhalten.
 
@@ -57,9 +57,9 @@ Keine Verbindung zu Guild Wars 2 oder ArenaNet.
 <details>
 <summary>Virenscanner und SmartScreen</summary>
 
-Die exe ist **nicht signiert** und ein neues, unbekanntes Programm. Windows SmartScreen kann warnen, und ein Virenscanner kann sie fälschlich melden (ein Scanner meldete einen frühen Build einmal generisch). Bei kleinen unsignierten Programmen kommt das vor, ich kann aber nicht versprechen, dass es dir nicht passiert.
+Die exe ist nicht signiert und Windows unbekannt. Windows SmartScreen kann warnen, und ein Virenscanner kann sie fälschlich melden (ein Scanner meldete einen frühen Build einmal generisch).
 
-Wenn du dich entscheidest, ihr zu vertrauen, nimm eine Ausnahme **nur für die zwei Dateien** `Poltergeist.exe` und `Poltergeist-Setup.exe` und nur, wenn du der Quelle vertraust. Der Quellcode liegt in diesem Repository, du kannst ihn lesen und das Programm selbst bauen (siehe "Selbst bauen" unten).
+Lege eine Ausnahme nur an, wenn du der Quelle vertraust, und beschränke sie auf `Poltergeist.exe` und `Poltergeist-Setup.exe`. Alternativ kannst du das Programm selbst bauen (siehe "Selbst bauen" unten).
 
 </details>
 
@@ -68,10 +68,10 @@ Wenn du dich entscheidest, ihr zu vertrauen, nimm eine Ausnahme **nur für die z
 
 > **Warnung:** Add-ons, die als SYSTEM laufen (`unlock` und andere), haben volle Rechte auf dem PC. Installiere Add-ons nur aus einer Quelle, der du vertraust. Gib den Port nie ins Internet frei.
 
-- Jeder Aufruf braucht ein **Token** (Header `X-Token`). Das Entsperren verlangt zusätzlich eine **einmalige Challenge** (30 s gültig), ein mitgelesener Entsperr-Aufruf lässt sich also nicht wiederholen. Höchstens ein Entsperren pro 60 s.
-- Die Firewall-Regel erlaubt auf Port 8766 **nur die eine IP-Adresse** von Home Assistant.
-- Die Verbindung ist unverschlüsseltes **HTTP im Heimnetz**. Wer dort mitlesen kann, sieht das Token (aber nie die PIN oder das Geheimnis fürs Entsperren).
-- Die PIN wird mit Windows DPAPI verschlüsselt, ist nur für SYSTEM und Administratoren lesbar und **geht nie übers Netz**. Pro Auslösung gibt es einen PIN-Versuch, keine Wiederholung (eine falsche PIN zählt für Windows Hello).
+- Jeder Aufruf braucht ein Token (Header `X-Token`). Das Entsperren verlangt zusätzlich eine einmalige Challenge (30 s gültig), ein mitgelesener Entsperr-Aufruf lässt sich also nicht wiederholen. Höchstens ein Entsperren pro 60 s.
+- Die Firewall-Regel erlaubt auf Port 8766 nur die eine IP-Adresse von Home Assistant.
+- Die Verbindung ist unverschlüsseltes HTTP im Heimnetz. Wer dort mitlesen kann, sieht das Token (aber nie die PIN oder das Geheimnis fürs Entsperren).
+- Die PIN wird mit Windows DPAPI verschlüsselt, ist nur für SYSTEM und Administratoren lesbar und geht nie übers Netz. Pro Auslösung gibt es einen PIN-Versuch, keine Wiederholung (eine falsche PIN zählt für Windows Hello).
 - Der Host läuft als SYSTEM aus `C:\Program Files\Poltergeist`, das nur Administratoren ändern können.
 - Notschalter: `addons.unlock.enabled` in `C:\ProgramData\Poltergeist\config.json` auf `false` setzen (in einer Config von vor 1.0 heißt der Abschnitt bis zum nächsten Speichern `plugins`) oder im Tray "Poltergeist beenden" wählen.
 
@@ -108,5 +108,3 @@ Windows-Einstellungen → Apps → Poltergeist → Deinstallieren. Es fragt, ob 
 ## Lizenz
 
 Copyright (C) 2026 allmightychaos. Lizenziert unter der [GPL-3.0](LICENSE), ohne jede Gewährleistung.
-
-Poltergeist wird seit Oktober 2026 privat entwickelt; dieses Repository ist eine bereinigte, neu angelegte Fassung, deshalb ist die öffentliche Historie kurz.

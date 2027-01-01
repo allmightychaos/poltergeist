@@ -1,8 +1,6 @@
 # Änderungen
 
 > Dieses Dokument wird KI-gestützt anhand der Änderungen des Autors gepflegt.
->
-> Poltergeist wird seit Oktober 2026 privat entwickelt. Dieses Repository ist eine bereinigte, neu angelegte Fassung; deshalb ist die öffentliche Historie kurz.
 
 ## 0.9.1 – 2027-01-01
 
@@ -15,7 +13,6 @@ Vorbereitung auf 1.0: Ab dann bleibt die Schnittstelle für Add-ons und Home Ass
 - Ein ungültiger Body ergibt `400 bad_request`, statt dass die Aktion ohne Angaben startet. Ein leerer Body bleibt erlaubt.
 - Ein Add-on mit einer ungültigen Zahl in seiner Antwort macht `/status` nicht mehr für alle unlesbar. Für `config.json` gilt dieselbe Prüfung: Zahlen wie `007` sind dort ungültig.
 - Aktionen ohne `title` erscheinen in Home Assistant mit dem Namen der Aktion.
-- Version 0.9.1.
 
 ## 0.9.0 – 2026-12-29
 
@@ -29,7 +26,6 @@ Vorbereitung auf 1.0: Ab dann bleibt die Schnittstelle für Add-ons und Home Ass
 ## 0.8.2 – 2026-12-29
 
 - Home Assistant erfährt auch sofort, wenn du ein angezeigtes Programm selbst am PC startest (z. B. das Spiel beim Add-on `gw2`), sobald sein Fenster in den Vordergrund kommt. Bisher fiel das erst bei der nächsten Abfrage auf, bis zu 60 s später.
-- Version 0.8.2.
 
 ## 0.8.1 – 2026-12-29
 
@@ -38,7 +34,6 @@ Vorbereitung auf 1.0: Ab dann bleibt die Schnittstelle für Add-ons und Home Ass
 - Add-on `gw2` erkennt den deutschen und den englischen Launcher, unabhängig vom Hintergrund des Launcher-Themes.
 - Add-on `gw2`: Wird der Launcher vor dem Anmelden geschlossen, endet die Aktion nach rund 10 s. Bisher suchte sie bis zu 120 s weiter, und Home Assistant meldete solange "Die Aktion läuft schon."
 - Release-Dateien baut jetzt GitHub Actions; signiert wird weiter lokal.
-- Version 0.8.1.
 
 ## 0.8.0 – 2026-12-19
 
@@ -55,44 +50,37 @@ Vorbereitung auf 1.0: Ab dann bleibt die Schnittstelle für Add-ons und Home Ass
 - Dafür schreibt der Host die nicht geheimen Werte (HA-Adresse, Update-Häufigkeit, je Add-on ein/aus und die Felder aus "settings") nach `public\settings.json`; Token, Geheimnis, Verbindungscode und PIN stehen dort nie. Die Änderungen gehen in der Befehlszeile an den erhöhten Prozess, der alles neu prüft; Add-on-Dateien kopiert er nur, wenn ihre Prüfsumme noch zur Auswahl passt.
 - Ist ein Add-on schon eingerichtet (PIN hinterlegt), öffnet "… ändern…" zuerst ein kleines Fenster; die Windows-Abfrage kommt erst beim Knopf darin. Neu im Manifest, optional: `setup_done` / `setup_done_en` (Text dieses Fensters).
 - Add-on Entsperren: Das PIN-Fenster hat jetzt das Poltergeist-Symbol in Titelleiste und Taskleiste.
-- Version 0.7.10.
 
 ## 0.7.9 – 2026-12-19
 
 - Installationsfenster und PIN-Fenster (Add-on Entsperren) sind im Windows-11-Stil neu gezeichnet: hell und dunkel nach der Windows-Einstellung samt dunkler Titelleiste, hoher Kontrast mit den Systemfarben, Knopfleiste unten. Felder, Prüfungen, Installation und das Speichern der PIN sind unverändert.
 - Das Installationsfenster richtet seine Höhe nach dem Text; längere Meldungen werden dadurch nicht mehr abgeschnitten.
-- Version 0.7.9.
 
 ## 0.7.8 – 2026-12-19
 
 - Menü: Zeilen in der Größe der Windows-11-Menüs (Hervorhebung 40 px, Abstand 4 px); das Menü ist dadurch höher.
-- Version 0.7.8.
 
 ## 0.7.7 – 2026-12-19
 
 - Menü: Die Hervorhebung einer Zeile ist höher (30 statt 28 px), der Abstand dazwischen kleiner; das Menü bleibt gleich groß.
 - Einstellungen: Die Ausklappliste hat keinen blauen Systemrahmen mehr.
 - "Keine URL" steht nicht mehr bei der HA-Adresse (Einstellungen, Setup, Fehlermeldung).
-- Version 0.7.7.
 
 ## 0.7.6 – 2026-12-19
 
 - Das Einstellungsfenster ist neu gezeichnet (Windows-11-Stil, hell und dunkel nach der Windows-Einstellung samt dunkler Titelleiste, hoher Kontrast mit den Systemfarben): je Abschnitt und Add-on eine Karte, Schalter mit "An"/"Aus" statt Häkchen, Unteroptionen eingerückt, Knopfleiste unten. Felder, Prüfung und Speichern sind unverändert; Eingabefelder bleiben echte Windows-Felder, Schalter und Knöpfe echte Steuerelemente (Tastatur, Vorlesen). Das Fenster folgt einem Wechsel hell/dunkel ohne Neustart.
 - Die HA-Adresse hat jetzt die Beschriftung "Lokale IP-Adresse" mit dem Hinweis "Keine URL, z. B. 192.168.1.10" darunter.
 - Bausteine: Knopf und Auswahl lassen außen Platz für den Fokusrahmen (wie das Menü), Schalter mit "An"/"Aus" und mehrzeiligem Text, Fokusrahmen am Schalter in Pillenform. Hell/dunkel-Erkennung und Add-on-Symbole liegen jetzt in `ui.h` (vorher im Tray).
-- Version 0.7.6.
 
 ## 0.7.5 – 2026-12-19
 
 - Weniger Speicher: Poltergeist nutzt den Segment-Heap von Windows (`core/native/app.manifest`). Gemessen rund 0,8 MB private Bytes weniger im Host und 0,9–1,1 MB im Tray; der private Working Set bleibt fast gleich.
-- Version 0.7.5.
 
 ## 0.7.4 – 2026-12-19
 
 - Das Rechtsklickmenü am Tray-Symbol ist neu gezeichnet (Windows-11-Stil, hell und dunkel nach der Windows-Einstellung, hoher Kontrast mit den Systemfarben, Skalierung je Bildschirm), mit Statuspunkt und Version im Kopf. Einträge und Befehle sind dieselben; Tastatur und Vorlesefunktion bleiben erhalten.
 - Fette Schrift der neuen Oberfläche ist jetzt "Segoe UI Semibold". Vorher fettete Windows die normale Schrift künstlich, die Kopfzeile des Menüs wirkte verschwommen.
 - Die Update-Tests leiten ihre Versionsnummern aus `version.h` ab.
-- Version 0.7.4.
 
 ## 0.7.3 – 2026-12-19
 
@@ -114,7 +102,7 @@ Vorbereitung auf 1.0: Ab dann bleibt die Schnittstelle für Add-ons und Home Ass
 - Echtheit: `SHA256SUMS` und `SHA256SUMS.sig` (ECDSA P-256, bcrypt) in jedem Release, öffentlicher Schlüssel in der exe; Prüfung nach dem Download und vor dem Entpacken (Zip währenddessen festgehalten); Größenlimits (exe 5 MB, Zip 200 MB); nur höhere Version, die exe muss die Version des Releases tragen; nur installierte Add-ons.
 - Nur mit `--data` (Tests) gelten `update_url`, `update_pubkey`, `update_check_delay`, `update_check_interval`, `update_ack_seconds`; `build-native.ps1 -TestVersion` baut eine Test-exe mit anderer Version.
 - Härtung nach unabhängiger Prüfung: (1) Zurückrollen prüft jedes Ergebnis, beendet Prozesse aus den Add-on-Ordnern, wiederholt und räumt bei einem Fehlschlag nicht auf (`failed`/`rollback_failed`, Anleitung in der README); (2) beim Start des Hosts werden Reste eines abgestürzten Austauschs zuerst zurückgestellt, ein hängender Stand `running` wird `failed`/`interrupted`; (3) während der Installation lehnt der Host Aktionen mit `409 {"error":"updating"}` ab und startet kein `status_command` (letzter Wert); (4) die neue exe muss vor dem Tausch `--selftest` bestehen, das Log nennt, ob der Hilfsprozess aus dem Job ausgebrochen ist; (5) `read_file` scheitert bei Dateien über 1 MB statt still abzuschneiden, die Nebendatei wird per Handle gehasht; (6) vorab angelegte Ereignisse fremder Besitzer werden nicht benutzt, Abweisungen über das Ereignis höchstens alle 30 s; (7) `kill_image` nur in Sitzung 0; (8) Download-Adressen ohne Groß-/Kleinschreibung verglichen; (9) der Host-Prozess wird per Handle mit Startzeit und Programmpfad geprüft; (10) `--update-apply` löscht ohne lesbare Config oder außerhalb von `updates\` nichts; (11) `DisplayVersion` im Uninstall-Eintrag wird aktualisiert; (12) das Tray gibt die Beobachtung von `public\` nie auf; (13) zweiter, offline aufbewahrter Ersatzschlüssel (jede der beiden Signaturen gilt), das Signierwerkzeug des Herausgebers schützt den Schlüssel per Passwort (AES-256) und prüft vor dem Signieren Tag, Versionsmarkierung, `version.h` und Schlüssel.
-- Version 0.7.0, neue Tests `core/tests/test_update.py`. HA-Integration 0.7.0: siehe das CHANGELOG von https://github.com/allmightychaos/poltergeist-ha.
+- Neue Tests `core/tests/test_update.py`. HA-Integration 0.7.0: siehe das CHANGELOG von https://github.com/allmightychaos/poltergeist-ha.
 
 ## 0.6.1 – 2026-12-17 (in 0.7.0 enthalten, ohne eigenes Release)
 
@@ -126,13 +114,12 @@ Vorbereitung auf 1.0: Ab dann bleibt die Schnittstelle für Add-ons und Home Ass
 - Manifest: optionale englische Entsprechungen `setup_en`, `setup_again_en` und `label_en` (je Einstellung) sowie `title_en` für die Beschriftungen im Tray und Einstellungsfenster; fehlen sie (Add-ons von vor 0.6), gilt der deutsche Text. `unlock`, `power` und `gw2` haben sie. Das Tray-Menü zeigt z. B. "Unlock: Set PIN…" / "Unlock: Change PIN…".
 - Nur mit `--data` (Tests): `POLTERGEIST_LANG=de|en` erzwingt die Sprache, `POLTERGEIST_PROGRAMFILES` setzt den Programmordner des Installationsfensters, und `--data ORDNER` allein öffnet das Installationsfenster. Beim PIN-Fenster gilt `POLTERGEIST_LANG` nur, wenn `SET_PIN_FILE` nicht im echten Datenordner (`ProgramData\Poltergeist`) liegt.
 - `gw2` klickt weiter auf die deutschen Knöpfe "Anmelden" und "Spielen": Der Launcher muss auf Deutsch stehen (jetzt in `gw2/README.md`).
-- Version 0.6.0. Neue Tests: Beschriftungen auf Englisch (Menü, Meldungen, Einstellungen, Setup, PIN-Fenster), Add-ons ohne `_en` und je Sprache eine Prüfung, dass kein Text breiter oder höher ist als sein Feld; die vorhandenen Tests sind auf Deutsch festgenagelt.
+- Neue Tests: Beschriftungen auf Englisch (Menü, Meldungen, Einstellungen, Setup, PIN-Fenster), Add-ons ohne `_en` und je Sprache eine Prüfung, dass kein Text breiter oder höher ist als sein Feld; die vorhandenen Tests sind auf Deutsch festgenagelt.
 - HA-Integration: siehe das CHANGELOG von https://github.com/allmightychaos/poltergeist-ha.
 
 ## 0.5.1 – 2026-12-17
 
 - `power`: `POST /power/shutdown` meldet keinen Fehler mehr, wenn Windows schon herunterfährt oder das Herunterfahren geplant ist (Windows-Fehler 1115 und 1190), sondern `202`. Vorher zeigte Home Assistant bei jedem weiteren Druck "Der PC konnte die Aktion nicht ausführen".
-- Version 0.5.1.
 
 ## 0.5.0 – 2026-12-14
 
@@ -144,7 +131,7 @@ Enthält auch die noch nicht ausgelieferten Punkte von 0.4.1 (unten).
 - Ereignisquellen: Sitzungsereignisse über `WTSRegisterSessionNotification` (alle Sitzungen) auf einem nie gezeigten Fenster mit eigenem Nachrichten-Thread (wartet beim Systemstart auf `Global\TermSrvReadyEvent`), Standby/Aufwachen über `PowerRegisterSuspendResumeNotification` (Rückruf), Herunterfahren über `WM_ENDSESSION` am selben Fenster. Im Leerlauf laufen kein Timer und keine Abfrage.
 - Nur mit `--data`: Die registrierte Fensternachricht `Poltergeist.Test` stellt Stromereignisse für Tests nach.
 - Fehlschläge beim Melden stehen mit Phase und Grund im Log (erster Fehlschlag und jeder neue Grund); Wiederholabstand höchstens 15 s; nach `suspend`/`shutdown` werden Sitzungsereignisse bis "aufgewacht" (höchstens 10 s) verworfen; `/subscribe` schreibt `webhook.json` nicht unter der Sperre der Meldungen; scheitert die Anmeldung für Sitzungsereignisse beim Start, wird sie einmal nach 30 s wiederholt.
-- Version 0.5.0. Neue Datei `native/notify.cpp`; `sha256()` ist jetzt in `app.h` deklariert; `build-native.ps1` linkt `powrprof` (mit `/DELAYLOAD`).
+- Neue Datei `native/notify.cpp`; `sha256()` ist jetzt in `app.h` deklariert; `build-native.ps1` linkt `powrprof` (mit `/DELAYLOAD`).
 - HA-Integration 0.5.0: siehe das CHANGELOG von https://github.com/allmightychaos/poltergeist-ha. Mit älteren Poltergeist-Fassungen läuft sie weiter per Abfrage.
 - Tests: `test_native.py` prüft Anmeldung (Eingaben, Adresse, `push`), alle Ereignisse, Wiederholung bis der Empfänger da ist, Abbruch durch `suspend`, einen hängenden Empfänger, Antworten außer 2xx und kaputte `webhook.json`.
 

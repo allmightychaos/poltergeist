@@ -16,7 +16,7 @@ English · [Deutsch](README.de.md)
 </div>
 
 > [!NOTE]
-> The program (tray menu, setup, settings) is in **English or German**, following the Windows display language of the signed-in user (German → German, anything else → English). Tested on Windows 11.
+> The program (tray menu, setup, settings) is in English or German, following the Windows display language of the signed-in user (German → German, anything else → English). Tested on Windows 11.
 
 ## Features
 
@@ -30,10 +30,10 @@ Powering the PC on stays the job of Home Assistant (Wake-on-LAN or a smart plug)
 ## Quick start
 
 1. Download `Poltergeist-Setup.exe` and the add-on zips you want from [Releases](https://github.com/allmightychaos/poltergeist/releases). Open the setup.
-2. Enter the **local IP address of Home Assistant**, click "Install" and confirm the Windows prompt. Only this address may reach the PC afterwards.
-3. Tray icon (ghost next to the clock) → **"Add add-on…"** and pick the zips.
-4. Only for `unlock`: tray icon → **"Unlock: Set PIN…"**. Real PINs are typed by you on your PC, nobody else sees them.
-5. Tray icon → **"Copy connection code"** and paste it into the [Home Assistant integration](https://github.com/allmightychaos/poltergeist-ha).
+2. Enter the local IP address of Home Assistant, click "Install" and confirm the Windows prompt. Only this address may reach the PC afterwards.
+3. Tray icon (ghost next to the clock) → "Add add-on…" and pick the zips.
+4. Only for `unlock`: tray icon → "Unlock: Set PIN…".
+5. Tray icon → "Copy connection code" and paste it into the [Home Assistant integration](https://github.com/allmightychaos/poltergeist-ha).
 
 Settings (HA address, add-ons on or off): tray icon → "Settings…". Poltergeist checks for new versions once a day and tells you in the tray and in Home Assistant; it installs only when you click "Install update" (releases are signed, an unsigned or older file is never installed). You can also run the new setup again, the HA address is kept.
 
@@ -55,9 +55,9 @@ Not affiliated with Guild Wars 2 or ArenaNet.
 <details>
 <summary>Antivirus and SmartScreen</summary>
 
-The exe is **not signed**, and it is a new, unknown program. Windows SmartScreen may warn, and a virus scanner may flag it by mistake (a scanner once flagged an early build with a generic detection). Such false alarms happen with small unsigned tools, but I cannot promise it will not happen to you.
+The exe is not signed and unknown to Windows. Windows SmartScreen may warn, and a virus scanner may report a false positive (a scanner once flagged an early build generically).
 
-If you decide to trust it, add an exception **only for the two files** `Poltergeist.exe` and `Poltergeist-Setup.exe`, and only if you trust where you got them. The source code is in this repository, so you can read it and build it yourself (see "Build it yourself" below) instead.
+Add an exception only if you trust the source, and limit it to `Poltergeist.exe` and `Poltergeist-Setup.exe`. Alternatively, build the program yourself (see "Build it yourself" below).
 
 </details>
 
@@ -66,10 +66,10 @@ If you decide to trust it, add an exception **only for the two files** `Polterge
 
 > **Warning:** Add-ons that run as SYSTEM (`unlock` and others) have full rights on the PC. Install add-ons only from a source you trust. Never expose the port to the internet.
 
-- Every call needs a **token** (header `X-Token`). Unlocking additionally needs a **one-time challenge** (valid for 30 s), so a captured unlock call cannot be replayed. At most one unlock call per 60 s.
-- The firewall rule allows **only the one IP address** of Home Assistant on port 8766.
-- The connection is plain **HTTP inside your home network**, not encrypted. Someone who can read that traffic sees the token (but never the PIN or the secret for unlocking).
-- The PIN is encrypted with Windows DPAPI, readable only by SYSTEM and administrators, and **never goes over the network**. Only one PIN attempt per trigger, no retries (a wrong PIN counts for Windows Hello).
+- Every call needs a token (header `X-Token`). Unlocking additionally needs a one-time challenge (valid for 30 s), so a captured unlock call cannot be replayed. At most one unlock call per 60 s.
+- The firewall rule allows only the one IP address of Home Assistant on port 8766.
+- The connection is plain HTTP inside your home network, not encrypted. Someone who can read that traffic sees the token (but never the PIN or the secret for unlocking).
+- The PIN is encrypted with Windows DPAPI, readable only by SYSTEM and administrators, and never goes over the network. Only one PIN attempt per trigger, no retries (a wrong PIN counts for Windows Hello).
 - The host runs as SYSTEM from `C:\Program Files\Poltergeist`, which only administrators can change.
 - Kill switch: set `addons.unlock.enabled` to `false` in `C:\ProgramData\Poltergeist\config.json` (in a config from before 1.0 the section is called `plugins` until the next save), or use "Quit Poltergeist" in the tray.
 
@@ -106,5 +106,3 @@ Windows Settings → Apps → Poltergeist → Uninstall. It asks whether to also
 ## License
 
 Copyright (C) 2026 allmightychaos. Licensed under the [GPL-3.0](LICENSE), without any warranty.
-
-Poltergeist has been developed privately since October 2026; this repository is a cleaned, freshly created version, so its public history is short.
