@@ -1,8 +1,7 @@
 # gw2 – Guild Wars 2 starten (Add-on für Poltergeist)
 
-Add-on `gw2` für [Poltergeist](../README.md): `POST /gw2/start` startet `Gw2-64.exe`, klickt im Launcher per
-Bilderkennung (Vergleich mit Vorlagenbildern, eigene Umsetzung in C++) "Anmelden" und "Spielen". Bedient wird nur der **Launcher**, im Spiel selbst wird nichts automatisiert.
-**Der Launcher darf Deutsch oder Englisch sein**, das erkennt das Add-on ohne Einstellung. Die Vorlagen in `images/` zeigen nur das Innere der Knöpfe ("Anmelden"/"Log in", "Spielen"/"Play") ohne Hintergrund, damit das Launcher-Theme keine Rolle spielen sollte (am Launcher noch nicht mit allen Themes geprüft).
+`POST /gw2/start` startet `Gw2-64.exe` und klickt im Launcher per Bilderkennung (Vergleich mit Vorlagenbildern, eigene Umsetzung in C++) "Anmelden" und "Spielen". Bedient wird nur der Launcher, im Spiel selbst wird nichts automatisiert.
+Der Launcher darf Deutsch oder Englisch sein; das erkennt das Add-on ohne Einstellung. Die Vorlagen in `images/` zeigen nur das Innere der Knöpfe ("Anmelden"/"Log in", "Spielen"/"Play") ohne Hintergrund, damit das Launcher-Theme keine Rolle spielen sollte (am Launcher noch nicht mit allen Themes geprüft).
 Der PC muss angemeldet und entsperrt sein (dafür gibt es `unlock`).
 
 | Datei | Zweck |
