@@ -1,10 +1,5 @@
 # Poltergeist (core)
 
-Kleines Windows-Programm, über das Home Assistant (HA) einen PC bedient. Es kann selbst nichts, alle Funktionen kommen als Add-ons:
-`unlock` (entsperren), `power` (herunterfahren, Standby, abmelden), `powerplan` (Energieplan), `gw2` (Spiel starten).
-
-Nativ in C++ ohne Abhängigkeiten, eine exe (ca. 0,4 MB), im Leerlauf rund 10 bis 13 MB RAM für den Host (mit den Meldungen an HA) und 0 % CPU.
-
 ## Aufbau
 
 ```
@@ -84,14 +79,14 @@ Der PC meldet Änderungen selbst, damit Home Assistant nicht nur abfragen muss (
 
 ## Updates (seit 0.7)
 
-Poltergeist prüft die GitHub-Releases und meldet neue Versionen. **Installiert wird nur auf Klick**, nie von selbst.
+Poltergeist prüft die GitHub-Releases und meldet neue Versionen. Installiert wird nur auf Klick, nie von selbst.
 
 - **Prüfen:** automatisch laut `update_check` in `config.json` (Einstellungsfenster, Abschnitt "Updates"): `"daily"` (Standard, auch bei fehlendem oder ungültigem Wert) 10 min nach dem Start des Hosts, dann alle 24 h; `"weekly"` erst 7 Tage nach der letzten Suche, frühestens 10 min nach dem Start; `"off"` gar nicht. Eine Änderung wirkt ohne Neustart, spätestens nach einer Stunde. Immer möglich ist Tray → "Nach Updates suchen". Der Host startet dafür kurz `Poltergeist.exe --update-check`; nur dieser Hilfsprozess lädt WinHTTP, der Host bleibt so klein wie vorher. Quelle fest im Code: `releases/latest` von `allmightychaos/poltergeist`. Vorabversionen nur mit `"update_channel": "pre"` in `config.json`.
 - **Melden:** Tray-Benachrichtigung einmal je neuer Version und Menüpunkt "Update auf X installieren"; `update` in `/status` und `/info` (`installed`, `latest`, `available`, `notes_url`, `checked`, `error`, `state`, `result`); in Home Assistant die Update-Entität der Integration 0.7.
 - **Installieren:** Tray-Menü oder `POST /update/install` (HA). Tray und Host sprechen über zwei benannte Ereignisse (`Global\Poltergeist.UpdateCheck`, `...UpdateInstall`), die normale Benutzer nur setzen dürfen, ohne Windows-Abfrage; mehr als "prüfe" oder "installiere das schon geprüfte Update" kann damit niemand auslösen. Antworten stehen in `public\update.json` im Datenordner (Ordner `public`, der einzige Teil, den Benutzer lesen dürfen).
-- **Echtheit:** Allein die **Signatur** beweist sie (die Prüfung der Download-Adresse ist nur eine zusätzliche Hürde: WinHTTP folgt Umleitungen). Jedes Release enthält `SHA256SUMS` und `SHA256SUMS.sig` (ECDSA P-256 über SHA-256 von `SHA256SUMS`). Zwei öffentliche Schlüssel (Alltags- und Ersatzschlüssel, jeder gilt allein) stecken in der exe; ohne gültige Signatur, bei falscher Prüfsumme oder nicht höherer Version wird nichts installiert, nur ins Log geschrieben und im Tray gemeldet. Die Prüfung läuft nach dem Download und vor dem Entpacken bzw. Ersetzen; Downloads liegen in `ProgramData\Poltergeist\updates` (nur SYSTEM und Administratoren), exe höchstens 5 MB, Add-on-Zip höchstens 200 MB.
-- **Was:** `Poltergeist.exe` (Datei `Poltergeist-Setup.exe` des Releases) und jedes **installierte** Add-on, für das das Release `<name>.zip` enthält. Nicht installierte Add-ons kommen nie dazu. Einstellungen, Token, Geheimnis, PIN und Webhook bleiben unberührt.
-- **Austausch** (SYSTEM, ohne Fenster): erst alles laden und prüfen, die neue exe muss einen **Selbsttest** (`--selftest`) bestehen, dann Add-ons (je Ordner atomar), dann die exe (die laufende wird zu `Poltergeist.exe.alt`, die neue nimmt ihren Platz), Host über die Aufgabe neu starten. Das Tray startet sich bei geänderter exe selbst neu. **Zurückrollen:** meldet sich der neue Host nicht binnen 60 s, kommen alte exe und alte Add-ons zurück (Meldung im Log und im Tray). Nach Erfolg werden `.alt` und Downloads gelöscht. Während der Installation lehnt der Host Aktionen mit `409 {"error":"updating"}` ab und startet kein `status_command` (`/status` zeigt den letzten Wert).
+- **Echtheit:** Allein die Signatur beweist sie (die Prüfung der Download-Adresse ist nur eine zusätzliche Hürde: WinHTTP folgt Umleitungen). Jedes Release enthält `SHA256SUMS` und `SHA256SUMS.sig` (ECDSA P-256 über SHA-256 von `SHA256SUMS`). Zwei öffentliche Schlüssel (Alltags- und Ersatzschlüssel, jeder gilt allein) stecken in der exe; ohne gültige Signatur, bei falscher Prüfsumme oder nicht höherer Version wird nichts installiert, nur ins Log geschrieben und im Tray gemeldet. Die Prüfung läuft nach dem Download und vor dem Entpacken bzw. Ersetzen; Downloads liegen in `ProgramData\Poltergeist\updates` (nur SYSTEM und Administratoren), exe höchstens 5 MB, Add-on-Zip höchstens 200 MB.
+- **Was:** `Poltergeist.exe` (Datei `Poltergeist-Setup.exe` des Releases) und jedes installierte Add-on, für das das Release `<name>.zip` enthält. Nicht installierte Add-ons kommen nie dazu. Einstellungen, Token, Geheimnis, PIN und Webhook bleiben unberührt.
+- **Austausch** (SYSTEM, ohne Fenster): erst alles laden und prüfen, die neue exe muss einen Selbsttest (`--selftest`) bestehen, dann Add-ons (je Ordner atomar), dann die exe (die laufende wird zu `Poltergeist.exe.alt`, die neue nimmt ihren Platz), Host über die Aufgabe neu starten. Das Tray startet sich bei geänderter exe selbst neu. **Zurückrollen:** meldet sich der neue Host nicht binnen 60 s, kommen alte exe und alte Add-ons zurück (Meldung im Log und im Tray). Nach Erfolg werden `.alt` und Downloads gelöscht. Während der Installation lehnt der Host Aktionen mit `409 {"error":"updating"}` ab und startet kein `status_command` (`/status` zeigt den letzten Wert).
 
 **Von Hand wiederherstellen** (nur wenn ein Update mittendrin abgebrochen ist und Poltergeist nicht mehr startet; der Host stellt Add-on-Ordner beim Start selbst zurück):
 `Poltergeist.exe.alt` im Programmordner ist die alte Fassung. Fehlt `Poltergeist.exe`, oder ist sie kaputt (`Poltergeist.exe.fehler` ist die als fehlerhaft erkannte neue): in einer Administrator-PowerShell
@@ -106,53 +101,10 @@ Eine Testversion der exe baut `build-native.ps1 -TestVersion 0.7.1` (nur für di
 
 Die verbindliche Beschreibung ab 1.0 ist [ADDONS.md](ADDONS.md) (Englisch).
 
-Ein Add-on ist ein Ordner mit `addon.json` und einer exe (beliebige Sprache), verteilt als Zip mit genau diesem Ordner. Name: `a-z 0-9 _ -`.
+Interne Details, die dort nicht stehen:
 
-```json
-{
-  "title": "Beispiel",
-  "title_en": "Example",
-  "exe": "beispiel.exe",
-  "defaults": {"enabled": true, "farbe": "rot"},
-  "actions": {"los": {"auth": "token", "run_as": "system", "rate_limit": 0, "title": "Los", "title_en": "Go", "icon": "mdi:play"}, "pruefen": {"hidden": true}},
-  "status": {"laeuft": {"process": "notepad.exe"}},
-  "sensors": {"laeuft": {"title": "Läuft", "title_en": "Running", "icon": "mdi:check"}},
-  "selects": [{"title": "Plan", "title_en": "Plan", "icon": "mdi:menu", "action": "setzen", "arg": "plan", "options": "plaene", "value": "aktiv"}],
-  "status_command": false,
-  "settings": [
-    {"key": "farbe", "label": "Farbe"},
-    {"key": "wartezeit", "label": "Wartezeit (Sekunden)", "min": 1, "max": 60},
-    {"key": "pfad", "label": "Programmdatei", "type": "file"}
-  ]
-}
-```
-
-- Aufruf: `beispiel.exe los`. Einstellungen kommen als Umgebungsvariablen `SET_FARBE`, Felder aus dem JSON-Body als `ARG_<NAME>`.
-  Token und Geheimnis bekommt ein Add-on nie.
-- Antwort: erste Zeile auf stdout `<HTTP-Code> <JSON>`, z. B. `202 {"status": "started"}`. Danach darf es weiterarbeiten; weitere Zeilen landen im Log.
-- `auth`: `token` oder `challenge`. `run_as`: `system` oder `user` (Sitzung des Benutzers; keine stdout-Antwort, Log über `SET_LOG_FILE`).
-- Sprache der Oberfläche: Tray, Setup, Einstellungen und die PIN-Fenster der Add-ons sind deutsch oder englisch, je nach Windows-Anzeigesprache des Benutzers,
-  der sie öffnet (`GetUserDefaultUILanguage`: Deutsch in jeder Region → Deutsch, sonst Englisch; keine Auswahl). Texte aus dem Manifest, die das Tray oder das Fenster zeigt
-  (`title`, `setup`, `setup_again`, Einstellungen `label`), haben optional eine Entsprechung mit `_en`; fehlt sie (Add-ons von vor 0.6), gilt der deutsche Text.
-  Der Host (SYSTEM) erzeugt keine Texte für die Oberfläche; Logs und HTTP-Antworten bleiben unverändert. Nur mit `--data` erzwingt die Umgebungsvariable `POLTERGEIST_LANG=de|en`
-  die Sprache (Tests); `POLTERGEIST_PROGRAMFILES` (ebenfalls nur mit `--data`) setzt den Programmordner für Tests des Installationsfensters. `--data ORDNER` allein öffnet das Installationsfenster.
-- Für `GET /info` (nur diese Felder, nie `defaults` oder Einstellungswerte): `title_en` (optional, englischer Titel; neben jedem `title` erlaubt, am Add-on, an Aktionen, Anzeigen und Auswahlen; die HA-Integration zeigt ihn, wenn Home Assistant nicht auf Deutsch läuft, sonst `title`; gehört zur Prüfsumme), je Aktion `title` (sonst der Name), `icon` (mdi:…) und `hidden: true`
-  (Aktion fehlt in `/info`, bleibt aber aufrufbar, z. B. `diag`); `sensors` (Objekt: Status-Feld → `title`, `icon`) macht aus Ja/Nein-Feldern von `/status` Anzeigen;
-  `selects` (Liste) beschreibt eine Auswahl: `action` ist die Aktion, `arg` das Body-Feld mit der gewählten Kennung, `options` das Feld in `/status` mit der Liste
-  `[{"id", "name"}]` und `value` das Feld mit der aktiven Kennung (z. B. `powerplan`: `plans` und `active`). Ein Add-on mit ungültigem Manifest (Regeln in
-  [ADDONS.md](ADDONS.md)) wird übersprungen und mit Grund im Log gemeldet.
-- `status` prüft, ob ein Programm läuft. Mit `status_command: true` liefert zusätzlich `beispiel.exe status` eigene Felder.
-- `"setup": "PIN hinterlegen…"` macht aus dem Add-on einen Menüpunkt im Tray. Er startet `beispiel.exe setup` mit Adminrechten und den
-  `SET_`-Variablen; das Add-on zeigt sein eigenes Fenster. Exit-Code 0 schaltet es ein, 1 heißt abgebrochen. Übers Netz nicht erreichbar.
-  Optional: `"setup_en": "Set PIN…"` und `"setup_again_en": "Change PIN…"` für die englische Oberfläche (fehlen sie, gilt der deutsche Text). `"setup_again": "PIN ändern…"` ist die Beschriftung des Menüpunkts, sobald das Add-on eingerichtet ist. `"setup_file": "pin_file"`
-  nennt die Einstellung, deren Standardpfad auf Existenz geprüft wird: Gibt es die Datei, gilt das Add-on als eingerichtet. Ohne
-  `setup_again` bleibt es bei `setup`. Beispiel `unlock`: erst "Entsperren: PIN hinterlegen…", danach "Entsperren: PIN ändern…".
-  Ist das Add-on laut `setup_file` schon eingerichtet, öffnet der Menüpunkt zuerst ohne Windows-Abfrage ein kleines Fenster mit dem Text
-  aus `"setup_done"` (`"setup_done_en"`, sonst "Bereits eingerichtet.") und einem Knopf mit der Beschriftung `setup_again`; erst er startet `setup`.
-- `settings` (optional) legt fest, was das Einstellungsfenster zeigt: `key` (muss in `defaults` stehen), `label` (optional `label_en` für die englische Oberfläche; fehlt es, gilt `label`), `type` (nur `"file"`: Feld mit
-  "Durchsuchen…") sowie `min` und `max` für Zahlen. Der Typ (Zahl, Text, ja/nein) folgt dem Wert in `defaults`; Listen und Objekte werden nicht gezeigt.
-  Das Kästchen "ein/aus" hat jedes Add-on, auch ohne `defaults`.
-- Add-ons mit `run_as: system` haben volle Rechte auf dem PC: nur aus vertrauenswürdiger Quelle installieren.
+- Die Sprache von Tray, Setup, Einstellungen und PIN-Fenstern richtet sich nach `GetUserDefaultUILanguage` des Benutzers, der sie öffnet (Deutsch in jeder Region → Deutsch, sonst Englisch; keine Auswahl). Der Host (SYSTEM) erzeugt keine Oberflächentexte.
+- Nur mit `--data` (Tests): `POLTERGEIST_LANG=de|en` erzwingt die Sprache, `POLTERGEIST_PROGRAMFILES` setzt den Programmordner für Tests des Installationsfensters, und `--data ORDNER` allein öffnet das Installationsfenster.
 
 ## Entwickeln
 

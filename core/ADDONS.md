@@ -1,7 +1,5 @@
 # Writing a Poltergeist add-on
 
-Poltergeist is a small Windows host that Home Assistant (HA) calls over HTTP. It does nothing by itself. Every function is an add-on.
-
 ## What an add-on is
 
 A folder with a manifest (`addon.json`) and one exe, written in any language. It is shipped as a zip file.
@@ -104,11 +102,11 @@ For `run_as: system` actions and for `status`, the first line of output is the a
 ```
 
 - The code must be from 200 to 599, followed by a space. The body must be a JSON object in UTF-8 on the same line, without a byte order mark. Keep the line well below 64 KB.
-- **stdout and stderr are the same pipe.** Print nothing before the answer, not even warnings to stderr.
+- stdout and stderr are the same pipe. Print nothing before the answer, not even warnings to stderr.
 - Invalid output, no output or an exe that cannot be started gives `500 {"error": "addon_failed"}`.
-- Time limit for the first line: **10 s** for actions, **5 s** for `status`. After that the process is killed and the answer is `500 {"error": "addon_failed"}`.
+- Time limit for the first line: 10 s for actions, 5 s for `status`. After that the process is killed and the answer is `500 {"error": "addon_failed"}`.
 - The HA integration waits 10 s in total for a request. It runs into that for an action that takes the full 10 s, and `GET /status` runs all `status` calls one after the other: a few hanging ones make the PC appear unreachable. Stay well below both limits.
-- The program may go on working after the first line. There is no time limit then, except that a Poltergeist update ends the processes of the add-ons it replaces. **Flush stdout** after the first line, because output to a pipe is buffered.
+- The program may go on working after the first line. There is no time limit then, except that a Poltergeist update ends the processes of the add-ons it replaces. Flush stdout after the first line, because output to a pipe is buffered.
 - Later lines are written to the Poltergeist log, prefixed with `[<name>]`.
 - The exit code is ignored. Only the first line counts.
 
@@ -256,11 +254,11 @@ The kind of field follows the default value: boolean, number or string. A defaul
 
 With `setup`, the tray menu offers an entry that runs `<exe> setup`:
 
-- It runs **with administrator rights** in the user's session, not as `SYSTEM`. The account may differ from the logged-on user.
+- It runs with administrator rights in the user's session, not as `SYSTEM`. The account may differ from the logged-on user.
 - It gets `SET_` variables. There is no time limit and its output is not read.
 - The program shows its own window.
 - Exit code 0: Poltergeist turns the add-on on. 1: cancelled. Anything else: "Couldn't be set up".
-- Not reachable over the network (unless you declare an action named `setup`, see above).
+- Not reachable over the network.
 
 With `setup_file`, the add-on cannot be switched on in the settings window until that file exists.
 
@@ -358,14 +356,14 @@ After `POST /subscribe`, Poltergeist sends `POST http://<caller>:<port>/api/webh
 
 ## Security
 
-- A `system` add-on and every `setup` program have **full control of the PC**. Install add-ons only from sources you trust. Poltergeist does not verify third-party add-ons.
+- A `system` add-on and every `setup` program have full control of the PC. Install add-ons only from sources you trust. Poltergeist does not verify third-party add-ons.
 - **Validate every `ARG_` value.** It comes from the network. Check length and characters, prefer a fixed list of allowed values, and never build a command line or path from it unchecked.
 - **Never put secrets in `settings`**: every user of the PC can read them. Do not print secrets either, output goes to the log. If you need one, ask for it in `setup` and store it protected (for example with DPAPI, in a file only `SYSTEM` and administrators can read).
 - **The traffic is plain HTTP.** Anyone who can read your network sees the token and all bodies. Use `auth: challenge` for actions that must not be triggered with a sniffed token. The challenge answer proves knowledge of the secret, but it does not cover the path or the body.
 
 ## Stability promise
 
-From Poltergeist 1.0 on, 1.x releases only **add optional fields**. What stays:
+From Poltergeist 1.0 on, 1.x releases only add optional fields. What stays:
 
 - the names and meanings of the fields in `addon.json`,
 - the calling convention: arguments, `SET_` variables, `ARG_` variables and the answer on stdout,
